@@ -1,0 +1,173 @@
+'use strict';
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const U = require('./util');
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'trimslot.db'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, phone TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS otps (
+  phone TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  sent_at INTEGER NOT NULL, window_start INTEGER NOT NULL, window_count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS salons (
+  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL UNIQUE REFERENCES users(id),
+  name TEXT NOT NULL, type TEXT NOT NULL, city TEXT NOT NULL, area TEXT NOT NULL, address TEXT NOT NULL,
+  lat REAL NOT NULL, lng REAL NOT NULL, phone TEXT NOT NULL, open TEXT NOT NULL, close TEXT NOT NULL,
+  closed_days TEXT NOT NULL DEFAULT '[]', hue INTEGER NOT NULL, about TEXT NOT NULL DEFAULT '',
+  accepting INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS barbers (
+  id TEXT PRIMARY KEY, salon_id TEXT NOT NULL REFERENCES salons(id), name TEXT NOT NULL,
+  specialty TEXT NOT NULL DEFAULT '', exp INTEGER, active INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS services (
+  id TEXT PRIMARY KEY, salon_id TEXT NOT NULL REFERENCES salons(id), name TEXT NOT NULL, category TEXT NOT NULL,
+  duration INTEGER NOT NULL, price INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS bookings (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL, salon_id TEXT NOT NULL REFERENCES salons(id),
+  barber_id TEXT NOT NULL REFERENCES barbers(id), barber_name TEXT NOT NULL, user_id TEXT REFERENCES users(id),
+  customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL, services TEXT NOT NULL,
+  duration INTEGER NOT NULL, total INTEGER NOT NULL, date TEXT NOT NULL, start INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'confirmed', cancelled_by TEXT, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bookings_salon_date ON bookings(salon_id, date);
+CREATE INDEX IF NOT EXISTS idx_bookings_user ON bookings(user_id);
+CREATE TABLE IF NOT EXISTS ratings (
+  id TEXT PRIMARY KEY, salon_id TEXT NOT NULL REFERENCES salons(id), barber_id TEXT NOT NULL REFERENCES barbers(id),
+  booking_id TEXT UNIQUE, user_id TEXT, customer_name TEXT NOT NULL,
+  stars INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5), comment TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ratings_salon ON ratings(salon_id);
+`);
+
+/* ---- v2: barber photos & logins, services per barber, live queue, walk-ins, notifications ---- */
+function addColumn(table, col, def) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+addColumn('barbers', 'phone', 'TEXT');
+addColumn('barbers', 'photo', 'TEXT');
+addColumn('barbers', 'photo_mime', 'TEXT');
+addColumn('barbers', 'photo_v', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('bookings', 'source', "TEXT NOT NULL DEFAULT 'online'");
+addColumn('bookings', 'started_at', 'INTEGER');
+addColumn('bookings', 'finished_at', 'INTEGER');
+addColumn('bookings', 'delay_min', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('bookings', 'notified_delay', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('bookings', 'created_by', 'TEXT');
+db.exec(`
+CREATE TABLE IF NOT EXISTS barber_services (
+  barber_id TEXT NOT NULL REFERENCES barbers(id), service_id TEXT NOT NULL REFERENCES services(id),
+  PRIMARY KEY (barber_id, service_id)
+);
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), booking_id TEXT, kind TEXT NOT NULL,
+  title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_barbers_phone ON barbers(phone);
+CREATE TABLE IF NOT EXISTS push_subs (
+  endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_user ON push_subs(user_id);
+`);
+if (db.prepare('PRAGMA user_version').get().user_version < 2) {
+  // existing salons: every barber does every service of their salon (owners can change it)
+  db.exec(`INSERT OR IGNORE INTO barber_services (barber_id, service_id)
+           SELECT b.id, s.id FROM barbers b JOIN services s ON s.salon_id = b.salon_id WHERE b.deleted = 0 AND s.deleted = 0`);
+  db.exec('PRAGMA user_version = 2');
+}
+
+/** Run fn inside a write transaction. */
+function tx(fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+/** Secret used to hash OTPs – from env, or generated once and kept in the data folder. */
+function getSecret() {
+  if (process.env.APP_SECRET) return process.env.APP_SECRET;
+  const f = path.join(DATA_DIR, '.secret');
+  if (!fs.existsSync(f)) fs.writeFileSync(f, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+  return fs.readFileSync(f, 'utf8').trim();
+}
+
+/** Fill an empty database with demo salons (set SEED_DEMO=0 to skip). */
+function seedDemoIfEmpty() {
+  if (process.env.SEED_DEMO === '0') return;
+  if (db.prepare('SELECT COUNT(*) n FROM salons').get().n > 0) return;
+  const D = require('../js/data.js');
+  const rnd = U.mulberry32(2024);
+  const pick = a => a[Math.floor(rnd() * a.length)];
+  const today = U.istNow().date;
+  const now = Date.now();
+  const ins = {
+    user: db.prepare('INSERT INTO users (id, phone, name, created_at) VALUES (?, ?, ?, ?)'),
+    salon: db.prepare(`INSERT INTO salons (id, owner_id, name, type, city, area, address, lat, lng, phone, open, close, closed_days, hue, about, accepting, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`),
+    service: db.prepare('INSERT INTO services (id, salon_id, name, category, duration, price) VALUES (?, ?, ?, ?, ?, ?)'),
+    barber: db.prepare('INSERT INTO barbers (id, salon_id, name, specialty, exp) VALUES (?, ?, ?, ?, ?)'),
+    barberSvc: db.prepare('INSERT INTO barber_services (barber_id, service_id) VALUES (?, ?)'),
+    rating: db.prepare('INSERT INTO ratings (id, salon_id, barber_id, booking_id, user_id, customer_name, stars, comment, at) VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?)'),
+    booking: db.prepare(`INSERT INTO bookings (id, code, salon_id, barber_id, barber_name, user_id, customer_name, customer_phone, services, duration, total, date, start, status, created_at)
+                         VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?)`),
+  };
+  tx(() => {
+    D.SEED_SALONS.forEach((s, i) => {
+      const ownerId = U.newId('u');
+      ins.user.run(ownerId, '90000000' + U.pad(i + 1), s.owner, now);
+      const salonId = U.newId('s');
+      ins.salon.run(salonId, ownerId, s.name, s.type, s.city, s.area, s.address, s.lat, s.lng,
+        '98' + String(45000000 + i * 1371).padStart(8, '0'), s.open, s.close, JSON.stringify(s.closed), s.hue, s.about, now);
+
+      const tmpl = s.type === 'men' ? D.SVC_MEN : s.type === 'women' ? D.SVC_WOMEN : [...D.SVC_MEN.slice(0, 4), ...[0, 2, 3, 5, 6].map(x => D.SVC_WOMEN[x])];
+      const svcs = tmpl.map(t => {
+        const v = { id: U.newId('v'), name: t[0], category: t[1], duration: t[2], price: Math.round(t[3] * s.price / 100) * 10 };
+        ins.service.run(v.id, salonId, v.name, v.category, v.duration, v.price);
+        return v;
+      });
+      const barbers = s.barbers.map(b => {
+        const br = { id: U.newId('b'), name: b[0] };
+        ins.barber.run(br.id, salonId, b[0], b[1], b[2]);
+        svcs.forEach(v => ins.barberSvc.run(br.id, v.id));
+        const n = 3 + Math.floor(rnd() * 8);
+        for (let k = 0; k < n; k++) {
+          const stars = rnd() < 0.65 ? 5 : rnd() < 0.75 ? 4 : 3;
+          ins.rating.run(U.newId('r'), salonId, br.id, pick(D.SEED_NAMES), stars, pick(D.SEED_COMMENTS), now - Math.floor(rnd() * 60) * 864e5);
+        }
+        return br;
+      });
+      // a few existing bookings so the slot grid looks realistic
+      const taken = [];
+      [0, 1, 2].forEach(off => {
+        const date = U.addDays(today, off);
+        if (s.closed.includes(U.dayOfWeek(date))) return;
+        const open = U.toMin(s.open), close = U.toMin(s.close);
+        const n = 3 + Math.floor(rnd() * 6);
+        for (let k = 0; k < n; k++) {
+          const v = pick(svcs), br = pick(barbers);
+          const start = open + U.SLOT_STEP * Math.floor(rnd() * ((close - open - v.duration) / U.SLOT_STEP));
+          if (taken.some(b => b.barber === br.id && b.date === date && start < b.start + b.duration && b.start < start + v.duration)) continue;
+          taken.push({ barber: br.id, date, start, duration: v.duration });
+          ins.booking.run(U.newId('k'), U.bookingCode(), salonId, br.id, br.name, pick(D.SEED_NAMES),
+            '9' + Math.floor(100000000 + rnd() * 899999999), JSON.stringify([v]), v.duration, v.price, date, start, now);
+        }
+      });
+    });
+  });
+  console.log(`Seeded ${D.SEED_SALONS.length} demo salons`);
+}
+
+module.exports = { db, tx, getSecret, seedDemoIfEmpty, DATA_DIR };

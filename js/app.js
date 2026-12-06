@@ -1,0 +1,1447 @@
+'use strict';
+/* =========================================================
+   TrimSlot – salon booking (customers, salon owners & barbers)
+   Data comes from the Node API in /server
+   ========================================================= */
+
+const UI_KEY = 'trimslot.ui.v1';
+const SLOT_STEP = 30;          // minutes between slot start times
+const BOOK_DAYS = 14;          // how far ahead customers can book
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/* ---------------- helpers ---------------- */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 8);
+const pad = n => String(n).padStart(2, '0');
+const dateKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseKey = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+// All times are India time (IST), matching the server, whatever the device's timezone.
+const IST_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const istNow = () => { const p = IST_FMT.formatToParts(new Date()); const g = t => p.find(x => x.type === t).value; return { date: `${g('year')}-${g('month')}-${g('day')}`, min: (+g('hour') % 24) * 60 + +g('minute') }; };
+const todayKey = () => istNow().date;
+const addDays = (k, n) => { const d = parseKey(k); d.setDate(d.getDate() + n); return dateKey(d); };
+const nowMin = () => istNow().min;
+const toMin = s => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+const timeLabel = m => { let h = Math.floor(m / 60); const mm = m % 60; const ap = h >= 12 && h < 24 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${pad(mm)} ${ap}`; };
+const shortTime = m => { let h = Math.floor(m / 60); const mm = m % 60; const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return mm ? `${h}:${pad(mm)} ${ap}` : `${h} ${ap}`; };
+const durLabel = m => m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ' ' + (m % 60) + 'm' : ''}` : `${m} min`;
+const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN');
+const hashHue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const initials = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+const validPhone = p => /^[6-9]\d{9}$/.test(p);
+const cleanPhone = p => String(p || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
+function dateLabel(k) {
+  if (k === todayKey()) return 'Today';
+  if (k === addDays(todayKey(), 1)) return 'Tomorrow';
+  const d = parseKey(k);
+  return `${DAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+}
+function haversine(a, b) {
+  const R = 6371, r = x => x * Math.PI / 180;
+  const dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+const kmLabel = d => d < 1 ? `${Math.round(d * 1000)} m` : d < 100 ? `${d.toFixed(1)} km` : `${Math.round(d)} km`;
+
+/* ---------------- icons ---------------- */
+const ICONS = {
+  search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+  pin: '<path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>',
+  cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  home: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+  back: '<polyline points="15 18 9 12 15 6"/>',
+  right: '<polyline points="9 18 15 12 9 6"/>',
+  down: '<polyline points="6 9 12 15 18 9"/>',
+  phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+  x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+  trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  nav: '<polygon points="3 11 22 2 13 21 11 13 3 11"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>',
+  target: '<circle cx="12" cy="12" r="10"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  swap: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  store: '<path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v8h14v-8"/>',
+  zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  rupee: '<path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a5 5 0 0 0 0-10"/>',
+  sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
+};
+const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24">${ICONS[n]}</svg>`;
+const starIc = (cls = 'xs') => `<svg class="i fill ${cls}" viewBox="0 0 24 24">${ICONS.star}</svg>`;
+const starsRow = n => `<span class="stars">${[1, 2, 3, 4, 5].map(i => `<svg class="i ${i <= n ? 'fill' : ''} xs" viewBox="0 0 24 24">${ICONS.star}</svg>`).join('')}</span>`;
+const avatar = (name, cls = '') => `<span class="avatar ${cls}" style="--h:${hashHue(name)}">${esc(initials(name))}</span>`;
+
+Object.assign(ICONS, {
+  bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
+  camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+  play: '<polygon points="5 3 19 12 5 21 5 3"/>',
+  stop: '<rect x="5" y="5" width="14" height="14" rx="2"/>',
+  chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  walk: '<circle cx="12" cy="4" r="2"/><path d="M10 22l2-7 3 3v6"/><path d="M9 11l3-3 3 2 2 3"/><path d="M12 8l-2 6"/>',
+});
+const barberAvatar = (b, cls = '') => b?.photo
+  ? `<span class="avatar photo ${cls}" style="background-image:url('${esc(b.photo)}')" role="img" aria-label="${esc(b.name)}"></span>`
+  : avatar(b?.name || '?', cls);
+
+/* ---------------- API & data cache ---------------- */
+const TOKEN_KEY = 'trimslot.token';
+let token = localStorage.getItem(TOKEN_KEY);
+const setToken = t => { token = t; if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); };
+let cfg = { devOtp: false, demoPhone: null, vapidKey: null };
+
+/* ---------- phone alerts (Web Push: work even when the app is closed) ---------- */
+const PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let swReg = null, pushOn = false;
+async function initSW() {
+  if (!('serviceWorker' in navigator)) return;
+  try { swReg = await navigator.serviceWorker.register('sw.js'); } catch (e) { console.warn('Service worker not registered', e); }
+}
+function keyBytes(b64) { const s = atob(b64.replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, c => c.charCodeAt(0)); }
+function sameKey(buf, b64) { if (!buf) return false; const a = new Uint8Array(buf), b = keyBytes(b64); return a.length === b.length && a.every((x, i) => x === b[i]); }
+/** 'on' | 'off' | 'blocked' | 'ios-install' | 'unsupported' */
+function alertsStatus() {
+  if (IS_IOS && !STANDALONE && !PUSH_OK) return 'ios-install';
+  if (!PUSH_OK || !swReg || !cfg.vapidKey) return 'unsupported';
+  if (Notification.permission === 'denied') return 'blocked';
+  return pushOn ? 'on' : 'off';
+}
+async function subscribePush() {
+  let sub = await swReg.pushManager.getSubscription();
+  if (sub && !sameKey(sub.options?.applicationServerKey, cfg.vapidKey)) { await sub.unsubscribe(); sub = null; }   // server keys changed
+  if (!sub) sub = await swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(cfg.vapidKey) });
+  await api('/push/subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
+  pushOn = true;
+}
+/** Ask permission + subscribe. Returns true when alerts are on. */
+async function enablePush() {
+  if (alertsStatus() === 'ios-install') { openSheet(iosInstallSheet()); return false; }
+  if (alertsStatus() === 'unsupported') { toast('This browser can’t show alerts – we’ll keep them under the bell icon'); return false; }
+  const p = await Notification.requestPermission();
+  if (p !== 'granted') { toast('Alerts stay in the app (bell icon)'); return false; }
+  await subscribePush();
+  return true;
+}
+/** After sign-in / on start: keep this device linked to the signed-in account if alerts were allowed before. */
+async function syncPush() {
+  pushOn = false;
+  if (!token || !PUSH_OK || !swReg || !cfg.vapidKey || Notification.permission !== 'granted') return;
+  try { await subscribePush(); } catch (e) { console.warn('Push sync failed', e); }
+}
+/** On sign-out: stop alerts for this account on this device. */
+async function dropPush() {
+  pushOn = false;
+  if (!swReg) return;
+  try {
+    const sub = await swReg.pushManager.getSubscription();
+    if (sub) { if (token) await api('/push/unsubscribe', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {}); await sub.unsubscribe(); }
+  } catch (e) { /* ignore */ }
+}
+function alertsPrompt(label) {
+  const s = alertsStatus();
+  if (s === 'off') return `<button class="btn ghost block mt16" data-act="enableAlerts">${ic('bell', 'sm')} ${label}</button>`;
+  if (s === 'ios-install') return `<button class="btn ghost block mt16" data-act="iosHelp">${ic('bell', 'sm')} ${label}</button>`;
+  if (s === 'blocked') return '<p class="xs muted mt12" style="text-align:center">Alerts are blocked for TrimSlot in your browser settings.</p>';
+  return '';
+}
+function alertsMenuItem() {
+  const st = alertsStatus();
+  if (st === 'unsupported') return '';
+  const act = st === 'on' ? 'testAlerts' : st === 'ios-install' ? 'iosHelp' : 'enableAlerts';
+  const label = st === 'on' ? '<b class="ok-text">On</b> <span class="xs muted">· send a test</span>' : st === 'blocked' ? '<span class="xs muted">Blocked in browser</span>' : '<b>Off</b> <span class="xs muted">· turn on</span>';
+  return `<button class="menu-item" data-act="${act}"><span class="mi">${ic('phone', 'sm')}</span><span class="grow">Phone alerts: ${label}</span>${ic('right', 'sm')}</button>`;
+}
+function iosInstallSheet() {
+  return `<h2>Get alerts on iPhone</h2><p class="sub">iPhone only sends website alerts to apps on your Home Screen.</p>
+    <ol class="steps-list">
+      <li>Tap the <b>Share</b> button in Safari (square with an arrow).</li>
+      <li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+      <li>Open <b>TrimSlot</b> from your Home Screen and turn on alerts.</li>
+    </ol>
+    <button class="btn block mt16" data-act="closeSheet">Got it</button>`;
+}
+// busy = occupied times of all salons (no customer details); mine = my bookings as a customer;
+// staffBookings/team = my salon's bookings and barbers (owner: all, barber: own bookings)
+let db = { salons: [], barbers: [], services: [], ratings: [], busy: [], mine: [], staffBookings: [], team: [], notifications: [] };
+
+async function api(path, { method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch('/api' + path, {
+      method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) { throw new Error('No internet connection. Please try again.'); }
+  let data = {};
+  try { data = await res.json(); } catch (e) { /* empty */ }
+  if (res.status === 401 && token) { setToken(null); clearUser(); }
+  if (!res.ok) { const err = new Error(data.error || 'Something went wrong. Please try again.'); err.status = res.status; throw err; }
+  return data;
+}
+async function loadPublic() {
+  const d = await api('/bootstrap');
+  Object.assign(db, { salons: d.salons, barbers: d.barbers, services: d.services, ratings: d.ratings, busy: d.busy });
+}
+async function loadMine() { db.mine = token ? (await api('/my/bookings')).bookings : []; }
+async function loadStaff() {
+  if (!token || !ui.role) { db.staffBookings = []; db.team = []; return; }
+  const [b, t] = await Promise.all([api('/staff/bookings'), api('/staff/team')]);
+  db.staffBookings = b.bookings; db.team = t.barbers;
+}
+const seenNotes = new Set();
+async function loadNotifications(alert) {
+  if (!token) { db.notifications = []; return; }
+  db.notifications = (await api('/notifications')).notifications;
+  const fresh = db.notifications.filter(n => !n.read && !seenNotes.has(n.id));
+  db.notifications.forEach(n => seenNotes.add(n.id));
+  if (alert && fresh.length) {
+    const n = fresh[0];
+    toast(`🔔 ${n.title}`);
+    if (!pushOn && 'Notification' in window && Notification.permission === 'granted') {   // with push on, the service worker shows it
+      try { new Notification(n.title, { body: n.body, tag: n.id }); } catch (e) { /* some mobiles need a service worker */ }
+    }
+  }
+}
+async function refreshAll(alert) { await loadPublic(); await Promise.all([loadMine(), loadStaff(), loadNotifications(alert)]); }
+function setSession(r) {
+  if (r.token) setToken(r.token);
+  ui.user = r.user; ui.role = r.role || null; ui.roleSalonId = r.salonId || null; ui.barberId = r.barberId || null; saveUI();
+}
+function clearUser() { ui.user = null; ui.role = null; ui.roleSalonId = null; ui.barberId = null; saveUI(); db.mine = []; db.staffBookings = []; db.team = []; db.notifications = []; }
+
+let ui = Object.assign({ mode: null, loc: null, user: null, role: null, roleSalonId: null, barberId: null, askedLoc: false }, (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (e) { return {}; } })());
+const saveUI = () => localStorage.setItem(UI_KEY, JSON.stringify(ui));
+
+/* ephemeral state */
+const st = {
+  search: '', filter: 'all',
+  cart: {},                                   // salonId -> [serviceIds]
+  book: { salonId: null, barberId: 'any', date: null, start: null },
+  bkTab: 'upcoming',
+  oDate: todayKey(), oTab: 'barbers', oBarber: 'all', salesDays: 1,
+  star: 0,
+  pendingPhoto: undefined,                    // barber form: dataURL, null (remove) or undefined (unchanged)
+};
+
+/* ---------------- domain ---------------- */
+const salonById = id => db.salons.find(s => s.id === id);
+const barbersOf = (sid, all = false) => db.barbers.filter(b => b.salonId === sid && (all || b.active));
+const svcById = id => db.services.find(s => s.id === id);
+const barberById = id => db.barbers.find(b => b.id === id) || db.team.find(b => b.id === id);
+const offersAll = (b, ids) => ids.every(id => b.serviceIds.includes(id));
+const eligibleBarbers = (sid, ids) => barbersOf(sid).filter(b => offersAll(b, ids));
+/** Services customers can book: at least one active barber does it. */
+const servicesOf = sid => db.services.filter(s => s.salonId === sid && barbersOf(sid).some(b => b.serviceIds.includes(s.id)));
+function ratingOf(filterFn) {
+  const r = db.ratings.filter(filterFn); const n = r.length;
+  return { avg: n ? r.reduce((a, b) => a + b.stars, 0) / n : 0, n };
+}
+const barberRating = id => ratingOf(r => r.barberId === id);
+const salonRating = id => ratingOf(r => r.salonId === id);
+const ratingHTML = (r, big) => r.n ? `<span class="rating">${starIc(big ? 'sm' : 'xs')} ${r.avg.toFixed(1)} <small>(${r.n})</small></span>` : `<span class="rating"><small>New</small></span>`;
+function isOpenNow(s) {
+  if (s.closedDays.includes(parseKey(todayKey()).getDay())) return false;
+  const m = nowMin(); return m >= toMin(s.open) && m < toMin(s.close);
+}
+const distanceTo = s => ui.loc ? haversine(ui.loc, s) : null;
+const minPrice = sid => { const p = servicesOf(sid).map(s => s.price); return p.length ? Math.min(...p) : 0; };
+const typeLabel = t => ({ men: 'Men', women: 'Women', unisex: 'Unisex' }[t] || t);
+const typeEmoji = t => ({ men: '💈', women: '💅', unisex: '✂️' }[t] || '💈');
+const isPast = b => b.date < todayKey() || (b.date === todayKey() && b.start + b.duration <= nowMin());
+const isRunning = b => b.status === 'confirmed' && !!b.startedAt;
+const elapsedMin = b => Math.floor((Date.now() - b.startedAt) / 60000);
+
+/** All slots for a salon/date for the given duration, barber ('any' = any free barber) and services. */
+function getSlots(salon, date, duration, barberId, serviceIds = []) {
+  if (salon.closedDays.includes(parseKey(date).getDay())) return { closed: true, slots: [] };
+  const open = toMin(salon.open), close = toMin(salon.close);
+  const barbers = eligibleBarbers(salon.id, serviceIds).filter(b => barberId === 'any' || b.id === barberId);
+  const busy = db.busy.filter(b => b.salonId === salon.id && b.date === date);
+  const cutoff = date === todayKey() ? nowMin() + 10 : -1;
+  const slots = [];
+  for (let t = open; t + duration <= close; t += SLOT_STEP) {
+    if (t < cutoff) continue;
+    const free = barbers.filter(br => !busy.some(b => b.barberId === br.id && t < b.start + b.duration && b.start < t + duration));
+    slots.push({ t, free });
+  }
+  return { closed: false, slots };
+}
+function nextSlot(salon, duration = 30, barberId = 'any', serviceIds = []) {
+  if (!salon.accepting || !barbersOf(salon.id).length) return null;
+  for (let i = 0; i < BOOK_DAYS; i++) {
+    const date = addDays(todayKey(), i);
+    const s = getSlots(salon, date, duration, barberId, serviceIds).slots.find(x => x.free.length);
+    if (s) return { date, t: s.t };
+  }
+  return null;
+}
+const cartOf = sid => (st.cart[sid] ||= []);
+function cartTotals(sid) {
+  const items = cartOf(sid).map(svcById).filter(Boolean);
+  return { items, ids: items.map(v => v.id), total: items.reduce((a, s) => a + s.price, 0), duration: items.reduce((a, s) => a + s.duration, 0) };
+}
+const myBookings = () => db.mine;
+const myUpcoming = () => db.mine.filter(b => b.status === 'confirmed' && (!isPast(b) || isRunning(b))).sort((a, b) => (a.date + pad(a.start)).localeCompare(b.date + pad(b.start)));
+const staffSalon = () => ui.role ? salonById(ui.roleSalonId) : null;
+const isOwner = () => ui.role === 'owner';
+const isBarber = () => ui.role === 'barber';
+const myBarber = () => isBarber() ? db.team.find(b => b.id === ui.barberId) || barberById(ui.barberId) : null;
+const svcNames = b => b.services.map(v => esc(v.name)).join(', ');
+const findBooking = id => db.mine.find(x => x.id === id) || db.staffBookings.find(x => x.id === id);
+const unreadCount = () => db.notifications.filter(n => !n.read).length;
+
+/* ---------------- UI primitives ---------------- */
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+function openSheet(html) {
+  $('#sheetRoot').innerHTML = `<div class="overlay" data-act="closeSheet"></div><div class="sheet" role="dialog"><div class="grab"></div>${html}</div>`;
+  document.body.style.overflow = 'hidden';
+}
+function closeSheet() { $('#sheetRoot').innerHTML = ''; document.body.style.overflow = ''; }
+const go = h => { if (location.hash === h) render(); else location.hash = h; };
+
+function tabbar(mode, active) {
+  const tabs = mode === 'customer'
+    ? [['explore', 'home', 'Explore', '#/c/explore'], ['bookings', 'cal', 'Bookings', '#/c/bookings'], ['profile', 'user', 'Profile', '#/c/profile']]
+    : isOwner()
+      ? [['dashboard', 'grid', 'Bookings', '#/o/dashboard'], ['sales', 'chart', 'Sales', '#/o/sales'], ['manage', 'store', 'My Salon', '#/o/manage'], ['profile', 'user', 'Profile', '#/o/profile']]
+      : [['dashboard', 'grid', 'My Queue', '#/o/dashboard'], ['sales', 'chart', 'My Sales', '#/o/sales'], ['profile', 'user', 'Profile', '#/o/profile']];
+  const up = mode === 'customer' ? myUpcoming().length : 0;
+  return `<nav class="tabbar">${tabs.map(([k, i, l, h]) => `<a class="tab ${k === active ? 'on' : ''}" href="${h}">${ic(i)}${l}${k === 'bookings' && up ? `<span class="badge">${up}</span>` : ''}</a>`).join('')}</nav>`;
+}
+
+/* =========================================================
+   VIEWS – common
+   ========================================================= */
+function viewLanding() {
+  return `<div class="landing">
+    <div class="brand"><span class="logo">${ic('scissors')}</span>TrimSlot</div>
+    <div class="hero">
+      <h1>Your chair is <span>ready</span> when you are.</h1>
+      <p>Find the nearest salon, pick your favourite barber and lock a slot in 3 taps. No more waiting in queues.</p>
+      <div class="hero-art"><span>💈</span><span>✂️</span><span>💇‍♂️</span><span>💅</span><span>🧔</span></div>
+    </div>
+    <button class="role-card primary" data-act="setMode" data-mode="customer">
+      <span class="ic">💇</span><span class="grow"><h3>Book an appointment</h3><p>Find salons near you, choose services & book a slot</p></span>${ic('right')}
+    </button>
+    <button class="role-card" data-act="setMode" data-mode="owner">
+      <span class="ic alt">💈</span><span class="grow"><h3>I own or work at a salon</h3><p>Owners manage the salon · barbers see their queue & sales</p></span>${ic('right')}
+    </button>
+    <p class="fine">🇮🇳 Made for India · Pay at the salon · Free cancellation</p>
+  </div>`;
+}
+
+/* =========================================================
+   VIEWS – customer
+   ========================================================= */
+function viewExplore() {
+  const name = ui.user?.name?.split(' ')[0];
+  const up = myUpcoming()[0];
+  const unread = unreadCount();
+  return `<div class="screen">
+    <div class="topbar">
+      <button class="loc-pill" data-act="openLocation">
+        <span class="pin">${ic('pin')}</span>
+        <span class="grow" style="min-width:0"><small>${name ? `Hi ${esc(name)} 👋` : 'Your location'}</small><b class="ellipsis">${esc(ui.loc?.label || 'Choose location')} ${ic('down', 'sm')}</b></span>
+      </button>
+      <div class="row">
+        ${ui.user ? `<button class="icon-btn bell" data-act="openNotes" aria-label="Notifications">${ic('bell')}${unread ? `<span class="dot-badge">${unread}</span>` : ''}</button>` : ''}
+        <a href="#/c/profile">${avatar(ui.user?.name || 'Guest', 'sm')}</a>
+      </div>
+    </div>
+    <h1 class="greet">Look sharp.<br/>Book your <span>perfect cut</span></h1>
+    <label class="search">${ic('search')}<input data-input="search" type="search" placeholder="Search salon, area or service" value="${esc(st.search)}" /></label>
+    <div class="chips scroll-x">
+      ${[['all', 'All'], ['near', '📍 Within 5 km'], ['open', '🟢 Open now'], ['men', 'Men'], ['women', 'Women'], ['unisex', 'Unisex'], ['top', '⭐ Top rated']].map(([k, l]) => `<button class="chip ${st.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}
+    </div>
+    ${up ? upcomingCard(up) : ''}
+    ${!ui.loc || ui.loc.approx ? `<div class="banner">${ic('target')}<span class="grow">Turn on location to see salons nearest to you</span><button class="btn sm" data-act="locate">Use</button></div>` : ''}
+    <div id="salonList">${salonListHTML()}</div>
+  </div>${tabbar('customer', 'explore')}`;
+}
+function delayLine(b) {
+  if (isRunning(b)) return `<div class="live-note ok">✂️ Your service is in progress</div>`;
+  if (b.status === 'confirmed' && b.date === todayKey() && b.delayMin >= 5) return `<div class="live-note">⏱ Running about ${Math.ceil(b.delayMin / 5) * 5} min late · expected ~${timeLabel(b.start + b.delayMin)}</div>`;
+  return '';
+}
+function upcomingCard(b) {
+  const late = b.date === todayKey() && b.delayMin >= 5 && !isRunning(b);
+  return `<div class="up-card" data-act="go" data-href="#/c/bookings">
+    <div class="when"><small>${esc(dateLabel(b.date).split(',')[0])}</small><b>${shortTime(b.start).replace(/ (AM|PM)/, '')}</b><small>${b.start >= 720 ? 'PM' : 'AM'}</small></div>
+    <div class="grow" style="min-width:0"><small class="k">${isRunning(b) ? 'In progress now' : late ? `⏱ ~${Math.ceil(b.delayMin / 5) * 5} min delay` : 'Upcoming appointment'}</small><h3 class="ellipsis" style="font-size:16px;margin-top:2px">${esc(b.salonName)}</h3><p style="font-size:13px;opacity:.85;margin-top:2px">with ${esc(b.barberName)} · ${durLabel(b.duration)}</p></div>
+    ${ic('right')}
+  </div>`;
+}
+function filteredSalons() {
+  const q = st.search.trim().toLowerCase();
+  let list = db.salons.filter(s => s.accepting !== false && barbersOf(s.id).length && servicesOf(s.id).length);
+  if (q) list = list.filter(s => [s.name, s.area, s.city, s.address, ...servicesOf(s.id).map(v => v.name)].join(' ').toLowerCase().includes(q));
+  const f = st.filter;
+  if (f === 'open') list = list.filter(isOpenNow);
+  if (f === 'men') list = list.filter(s => s.type === 'men' || s.type === 'unisex');
+  if (f === 'women') list = list.filter(s => s.type === 'women' || s.type === 'unisex');
+  if (f === 'unisex') list = list.filter(s => s.type === 'unisex');
+  if (f === 'near' && ui.loc) list = list.filter(s => distanceTo(s) <= 5);
+  const withD = list.map(s => ({ s, d: distanceTo(s), r: salonRating(s.id) }));
+  if (f === 'top') withD.sort((a, b) => b.r.avg - a.r.avg || (a.d ?? 0) - (b.d ?? 0));
+  else withD.sort((a, b) => (a.d ?? 0) - (b.d ?? 0) || b.r.avg - a.r.avg);
+  return withD;
+}
+function salonListHTML() {
+  const list = filteredSalons();
+  const head = `<div class="section-head"><h2>${ui.loc ? 'Salons near you' : 'Popular salons'}</h2><span>${list.length} found</span></div>`;
+  if (!list.length) return head + `<div class="empty"><div class="e">🔍</div><h3>No salons found</h3><p>Try a different search, filter or location.</p></div>`;
+  const far = list[0].d != null && list[0].d > 50 && !st.search;
+  return head + (far ? `<div class="banner" style="margin:0 0 14px">${ic('pin')}<span>No salons on TrimSlot within 50 km yet. Showing the nearest ones.</span></div>` : '') + list.map(({ s, d, r }) => salonCard(s, d, r)).join('');
+}
+function salonCard(s, d, r) {
+  const open = isOpenNow(s); const ns = nextSlot(s);
+  const team = barbersOf(s.id);
+  return `<article class="salon-card" data-act="go" data-href="#/c/salon/${s.id}">
+    <div class="cover" style="--h:${s.hue}">
+      <span class="tag l ${open ? '' : 'closed'}"><span class="dot"></span>${open ? `Open · till ${shortTime(toMin(s.close))}` : 'Closed now'}</span>
+      ${d != null ? `<span class="tag r">${ic('nav', 'xs')} ${kmLabel(d)}</span>` : ''}
+      <span class="cover-mono">${esc(initials(s.name))}</span><span class="cover-emoji">${typeEmoji(s.type)}</span>
+      <span class="team-stack">${team.slice(0, 4).map(b => barberAvatar(b, 'xs')).join('')}</span>
+    </div>
+    <div class="sc-body">
+      <div class="row between"><h3 class="ellipsis">${esc(s.name)}</h3>${ratingHTML(r)}</div>
+      <p class="muted small mt8 ellipsis">${esc(s.area)}, ${esc(s.city)} · ${typeLabel(s.type)} · from ${inr(minPrice(s.id))}</p>
+      <div class="row between mt12">
+        ${ns ? `<span class="next-slot">${ic('zap', 'xs')} Next: ${dateLabel(ns.date).split(',')[0]} ${timeLabel(ns.t)}</span>` : `<span class="next-slot none">No slots this week</span>`}
+        <button class="btn sm" data-act="quickBook" data-id="${s.id}">Book</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function viewSalon(id) {
+  const s = salonById(id); if (!s) return viewNotFound();
+  const r = salonRating(s.id); const d = distanceTo(s); const open = isOpenNow(s);
+  const barbers = barbersOf(s.id); const svcs = servicesOf(s.id);
+  const cats = [...new Set(svcs.map(v => v.category))];
+  const reviews = db.ratings.filter(x => x.salonId === s.id && x.comment).slice(0, 5);
+  const cart = cartTotals(s.id);
+  return `<div class="screen flush no-tab">
+    <div class="cover detail-cover" style="--h:${s.hue};margin:0 -18px">
+      <div class="topctl"><button class="icon-btn glass" data-act="back">${ic('back')}</button><button class="icon-btn glass" data-act="share" data-id="${s.id}">${ic('share')}</button></div>
+      <span class="cover-mono" style="bottom:56px;left:24px;font-size:64px">${esc(initials(s.name))}</span><span class="cover-emoji">${typeEmoji(s.type)}</span>
+    </div>
+    <div class="detail-card" style="margin:-46px 0 0">
+      <div class="row between" style="align-items:flex-start"><h1>${esc(s.name)}</h1>${ratingHTML(r, true)}</div>
+      <p class="muted small mt8">${typeLabel(s.type)} salon${d != null ? ` · ${kmLabel(d)} away` : ''}</p>
+      <div class="meta">
+        <div>${ic('pin', 'sm')}<span>${esc(s.address)}, ${esc(s.city)}</span></div>
+        <div>${ic('clock', 'sm')}<span><b style="color:${open ? 'var(--ok)' : 'var(--danger)'}">${open ? 'Open now' : 'Closed'}</b> · ${timeLabel(toMin(s.open))} – ${timeLabel(toMin(s.close))}${s.closedDays.length ? ` · Closed ${s.closedDays.map(x => DAYS[x]).join(', ')}` : ''}</span></div>
+      </div>
+      ${s.about ? `<p class="small mt12" style="color:var(--ink-2);line-height:1.5">${esc(s.about)}</p>` : ''}
+      <div class="quick-actions">
+        <a class="qa" href="tel:+91${esc(s.phone)}">${ic('phone')}Call</a>
+        <a class="qa" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}">${ic('nav')}Directions</a>
+        <button class="qa" data-act="go" data-href="#/c/book/${s.id}">${ic('cal')}Book slot</button>
+      </div>
+    </div>
+
+    <div class="section-head"><h2>Our stylists</h2><span>${barbers.length} available</span></div>
+    <div class="scroll-x" style="padding-bottom:10px">
+      ${barbers.map(b => { const br = barberRating(b.id); return `<button class="barber-card" data-act="barberSheet" data-id="${b.id}">${barberAvatar(b)}<h4 class="ellipsis">${esc(b.name)}</h4><p class="ellipsis">${esc(b.specialty || 'Stylist')}</p><div>${ratingHTML(br)}</div></button>`; }).join('') || '<p class="muted small">No stylists listed yet.</p>'}
+    </div>
+
+    <div class="section-head" style="margin-bottom:0"><h2>Services</h2><span>Tap to add</span></div>
+    ${cats.map(c => `<div class="svc-group"><h3>${esc(c)}</h3>${svcs.filter(v => v.category === c).map(v => svcRow(v, cartOf(s.id).includes(v.id))).join('')}</div>`).join('')}
+
+    ${reviews.length ? `<div class="section-head"><h2>Reviews</h2><span>${r.n} ratings</span></div>${reviews.map(reviewHTML).join('')}` : ''}
+  </div>
+  <div class="cta-bar">
+    ${cart.items.length
+      ? `<div class="sum grow"><b>${inr(cart.total)}</b><small>${cart.items.length} service${cart.items.length > 1 ? 's' : ''} · ${durLabel(cart.duration)}</small></div><button class="btn" data-act="go" data-href="#/c/book/${s.id}">Choose time ${ic('right', 'sm')}</button>`
+      : `<button class="btn block" data-act="go" data-href="#/c/book/${s.id}">${ic('cal', 'sm')} Book appointment</button>`}
+  </div>`;
+}
+function svcRow(v, on) {
+  const by = barbersOf(v.salonId).filter(b => b.serviceIds.includes(v.id));
+  return `<div class="svc ${on ? 'on' : ''}" data-act="toggleSvc" data-id="${v.id}">
+    <div class="grow"><h4>${esc(v.name)}</h4><p>${ic('clock', 'xs')} ${durLabel(v.duration)}${by.length && by.length < barbersOf(v.salonId).length ? ` · by ${by.map(b => esc(b.name.split(' ')[0])).join(', ')}` : ''}</p></div>
+    <span class="price">${inr(v.price)}</span>
+    <span class="add-btn">${ic(on ? 'check' : 'plus', 'sm')}</span>
+  </div>`;
+}
+function reviewHTML(x) {
+  const b = barberById(x.barberId);
+  return `<div class="review"><div class="row">${avatar(x.customerName, 'xs')}<div class="grow"><b style="font-size:14px">${esc(x.customerName)}</b><div class="xs muted">${b ? 'for ' + esc(b.name) + ' · ' : ''}${new Date(x.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</div></div>${starsRow(x.stars)}</div>${x.comment ? `<p>${esc(x.comment)}</p>` : ''}</div>`;
+}
+
+function viewBook(id) {
+  const s = salonById(id); if (!s) return viewNotFound();
+  if (st.book.salonId !== id) st.book = { salonId: id, barberId: 'any', date: null, start: null };
+  const b = st.book;
+  const svcs = servicesOf(s.id); const cart = cartTotals(s.id); const barbers = barbersOf(s.id);
+  if (b.barberId !== 'any' && !barbers.some(x => x.id === b.barberId && offersAll(x, cart.ids))) b.barberId = 'any';
+  const anyEligible = eligibleBarbers(s.id, cart.ids).length > 0;
+  if (!b.date) { const ns = nextSlot(s, cart.duration || 30, b.barberId, cart.ids); b.date = ns ? ns.date : todayKey(); }
+  const slotsRes = cart.duration && anyEligible ? getSlots(s, b.date, cart.duration, b.barberId, cart.ids) : null;
+  if (b.start != null && !(slotsRes && slotsRes.slots.some(x => x.t === b.start && x.free.length))) b.start = null;
+  const ready = cart.items.length && b.start != null;
+  const dates = Array.from({ length: BOOK_DAYS }, (_, i) => addDays(todayKey(), i));
+
+  let slotsHTML;
+  if (!cart.items.length) slotsHTML = `<div class="empty-slots"><div class="e">👆</div>Pick at least one service to see open times</div>`;
+  else if (!anyEligible) slotsHTML = `<div class="empty-slots"><div class="e">🙅</div>No single stylist offers all of these services together.<br/>Please remove one and book it separately.</div>`;
+  else if (slotsRes.closed) slotsHTML = `<div class="empty-slots"><div class="e">😴</div>Salon is closed on this day</div>`;
+  else if (!slotsRes.slots.some(x => x.free.length)) slotsHTML = `<div class="empty-slots"><div class="e">⏳</div>No free slots on ${dateLabel(b.date)}.<br/><button class="link mt8" data-act="nextFree">Jump to next available →</button></div>`;
+  else {
+    const groups = [['Morning', 'sun', 0, 720], ['Afternoon', 'sun', 720, 1020], ['Evening', 'moon', 1020, 1440]];
+    slotsHTML = groups.map(([l, i, a, z]) => {
+      const g = slotsRes.slots.filter(x => x.t >= a && x.t < z); if (!g.length) return '';
+      return `<div class="slot-group"><h4>${ic(i, 'xs')} ${l}</h4><div class="slots">${g.map(x => `<button class="slot ${b.start === x.t ? 'on' : ''}" ${x.free.length ? '' : 'disabled'} data-act="pickSlot" data-t="${x.t}">${shortTime(x.t)}</button>`).join('')}</div></div>`;
+    }).join('');
+  }
+
+  return `<div class="screen no-tab">
+    <div class="pagebar"><button class="icon-btn" data-act="back">${ic('back')}</button><div class="grow" style="min-width:0"><h1 class="ellipsis">Book a slot</h1><p class="muted small ellipsis">${esc(s.name)} · ${esc(s.area)}</p></div></div>
+
+    <div class="step">
+      <div class="step-h"><span class="n ${cart.items.length ? 'done' : ''}">${cart.items.length ? ic('check', 'xs') : 1}</span><h3>Services</h3>${cart.items.length ? `<span class="small muted bold">${durLabel(cart.duration)}</span>` : ''}</div>
+      <div class="scroll-x">${svcs.map(v => `<button class="pill-svc ${cartOf(s.id).includes(v.id) ? 'on' : ''}" data-act="toggleSvc" data-id="${v.id}"><b>${esc(v.name)}</b><small>${inr(v.price)} · ${durLabel(v.duration)}</small></button>`).join('')}</div>
+    </div>
+
+    <div class="step">
+      <div class="step-h"><span class="n done">${ic('check', 'xs')}</span><h3>Stylist</h3>${cart.items.length ? `<span class="small muted bold">${eligibleBarbers(s.id, cart.ids).length} can do this</span>` : ''}</div>
+      <div class="scroll-x">
+        <button class="b-opt ${b.barberId === 'any' ? 'on' : ''}" data-act="pickBarber" data-id="any"><span class="avatar sm any">⚡</span><b>Any stylist</b><small>Fastest slot</small></button>
+        ${barbers.map(x => { const r = barberRating(x.id); const ok = offersAll(x, cart.ids); return `<button class="b-opt ${b.barberId === x.id ? 'on' : ''} ${ok ? '' : 'na'}" data-act="pickBarber" data-id="${x.id}" ${ok ? '' : 'disabled'}>${barberAvatar(x, 'sm')}<b class="ellipsis">${esc(x.name.split(' ')[0])}</b><small>${ok ? (r.n ? `${starIc('xs')} ${r.avg.toFixed(1)}` : 'New') : 'Not for this'}</small></button>`; }).join('')}
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="step-h"><span class="n done">${ic('check', 'xs')}</span><h3>Date</h3><span class="small muted bold">${MONTHS[parseKey(b.date).getMonth()]} ${parseKey(b.date).getFullYear()}</span></div>
+      <div class="scroll-x">${dates.map(k => { const d = parseKey(k); const closed = s.closedDays.includes(d.getDay()); return `<button class="date-chip ${b.date === k ? 'on' : ''} ${closed ? 'off' : ''}" data-act="pickDate" data-d="${k}"><small>${k === todayKey() ? 'Today' : DAYS[d.getDay()]}</small><b>${d.getDate()}</b></button>`; }).join('')}</div>
+    </div>
+
+    <div class="step">
+      <div class="step-h"><span class="n ${b.start != null ? 'done' : ''}">${b.start != null ? ic('check', 'xs') : 4}</span><h3>Time</h3><span class="small muted bold">${dateLabel(b.date)}</span></div>
+      ${slotsHTML}
+    </div>
+  </div>
+  <div class="cta-bar">
+    <div class="sum grow"><b>${inr(cart.total)}</b><small>${ready ? `${dateLabel(b.date).split(',')[0]}, ${timeLabel(b.start)}` : cart.items.length ? 'Select a time' : 'Select services'}</small></div>
+    <button class="btn" ${ready ? '' : 'disabled'} data-act="openConfirm">Continue ${ic('right', 'sm')}</button>
+  </div>`;
+}
+
+/* ---------------- OTP sign-in (shared by booking, profile & business login) ---------------- */
+const auth = { mode: null, step: 'phone', phone: '', name: '', devCode: null, cta: 'Get OTP', askName: true, after: null };
+function startAuth(opts) {
+  Object.assign(auth, { mode: null, step: 'phone', devCode: null, phone: auth.phone || '', name: ui.user?.name || auth.name || '', cta: 'Get OTP', askName: true, after: null }, opts);
+}
+function authHTML() {
+  if (auth.step === 'phone') return `<form data-form="otpRequest">
+    ${auth.askName ? `<div class="field"><label>Your name</label><input class="input" name="name" required maxlength="40" placeholder="e.g. Rahul Sharma" value="${esc(auth.name)}" autocomplete="name" /></div>` : ''}
+    <div class="field"><label>Mobile number</label><div class="phone-wrap"><span>+91</span><input name="phone" required inputmode="numeric" maxlength="10" placeholder="10-digit mobile" value="${esc(auth.phone)}" autocomplete="tel-national" /></div><div class="hint">We'll send a one-time code (OTP) to verify your number.</div></div>
+    <button class="btn block mt8" type="submit">${auth.cta}</button>
+  </form>`;
+  return `<form data-form="otpVerify">
+    <p class="small" style="color:var(--ink-2);margin-bottom:10px">Enter the 6-digit code sent to <b>+91 ${esc(auth.phone)}</b> · <button type="button" class="link" data-act="authEdit">Change</button></p>
+    <input class="input otp-input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" />
+    ${auth.devCode ? `<div class="banner" style="margin:12px 0 0">🧪 Test mode – your OTP is <b style="letter-spacing:2px">${auth.devCode}</b></div>` : ''}
+    <button class="btn block mt16" type="submit">Verify & continue</button>
+    <button type="button" class="link mt12" style="display:block;margin:12px auto 0" data-act="authResend">Resend OTP</button>
+  </form>`;
+}
+function rerenderAuth() {
+  const box = $('#authBox'); if (!box) return;
+  box.innerHTML = authHTML();
+  box.querySelector('[name=code]')?.focus();
+}
+async function logout() {
+  await dropPush();
+  try { if (token) await api('/auth/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
+  setToken(null); clearUser(); auth.mode = null; seenNotes.clear();
+}
+
+function confirmSheet() {
+  const s = salonById(st.book.salonId); const cart = cartTotals(s.id);
+  const br = st.book.barberId === 'any' ? null : barberById(st.book.barberId);
+  const summary = `<h2>Confirm booking</h2><p class="sub">Pay at the salon after your service. Free cancellation.</p>
+  <div class="summary">
+    <div class="ln"><span>Salon</span><b>${esc(s.name)}</b></div>
+    <div class="ln"><span>When</span><b>${dateLabel(st.book.date)}, ${timeLabel(st.book.start)}</b></div>
+    <div class="ln"><span>Stylist</span><b>${br ? esc(br.name) : 'Any available'}</b></div>
+    ${cart.items.map(v => `<div class="ln"><span>${esc(v.name)}</span><b>${inr(v.price)}</b></div>`).join('')}
+    <div class="ln tot"><span style="color:var(--ink)"><b>Total</b> · ${durLabel(cart.duration)}</span><b>${inr(cart.total)}</b></div>
+  </div>`;
+  if (ui.user && token) return summary + `<form data-form="confirm">
+    <div class="field"><label>Name for the booking</label><input class="input" name="name" required maxlength="40" value="${esc(ui.user.name || '')}" placeholder="Your name" autocomplete="name" /></div>
+    <p class="hint" style="margin:-6px 0 14px">Booking as +91 ${esc(ui.user.phone)} · <button type="button" class="link" style="font-size:12px" data-act="switchAccount">Not you?</button></p>
+    <button class="btn block" type="submit">${ic('check', 'sm')} Confirm · ${inr(cart.total)}</button>
+  </form>`;
+  startAuth({ cta: `Get OTP & book · ${inr(cart.total)}`, after: () => createBooking(auth.name) });
+  return summary + `<div id="authBox">${authHTML()}</div>`;
+}
+
+async function createBooking(name) {
+  const s = salonById(st.book.salonId); const cart = cartTotals(s.id);
+  try {
+    const { booking } = await api('/bookings', { method: 'POST', body: { salonId: s.id, barberId: st.book.barberId, serviceIds: cart.ids, date: st.book.date, start: st.book.start, name } });
+    db.mine.unshift(booking);
+    st.cart[s.id] = []; st.book = { salonId: null, barberId: 'any', date: null, start: null };
+    closeSheet(); go('#/c/success/' + booking.id);
+    loadPublic().catch(() => {});
+  } catch (err) {
+    if (err.status === 409) { closeSheet(); st.book.start = null; await loadPublic().catch(() => {}); render(); }
+    throw err;
+  }
+}
+
+function viewSuccess(id) {
+  const b = db.mine.find(x => x.id === id); if (!b) return viewNotFound();
+  const s = salonById(b.salonId) || { name: b.salonName, lat: 0, lng: 0 }; const br = barberById(b.barberId) || { name: b.barberName };
+  return `<div class="screen no-tab"><div class="success">
+    <div class="check-ring">${ic('check')}</div>
+    <h1>Booking confirmed!</h1><p>See you soon, ${esc(b.customerName.split(' ')[0])} ✨</p>
+    <div class="ticket">
+      <div class="t-top"><small>${dateLabel(b.date)}</small><h3>${timeLabel(b.start)} – ${timeLabel(b.start + b.duration)}</h3></div>
+      <div class="t-body">
+        <div class="row">${barberAvatar(br, 'sm')}<div class="grow"><b>${esc(s.name)}</b><div class="small muted">with ${esc(b.barberName)}</div></div></div>
+        <div class="summary mt16" style="margin-bottom:0">
+          ${b.services.map(v => `<div class="ln"><span>${esc(v.name)}</span><b>${inr(v.price)}</b></div>`).join('')}
+          <div class="ln tot"><span style="color:var(--ink)"><b>Pay at salon</b></span><b>${inr(b.total)}</b></div>
+        </div>
+        <div class="row between mt12"><span class="small muted">Booking code</span><span class="code">${b.code}</span></div>
+      </div>
+    </div>
+    ${alertsPrompt('Alert me on my phone if my barber is running late')}
+    <div class="grid2 mt16">
+      <a class="btn white" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}">${ic('nav', 'sm')} Directions</a>
+      <button class="btn" data-act="go" data-href="#/c/bookings">My bookings</button>
+    </div>
+    <button class="link mt24" data-act="go" data-href="#/c/explore">Back to explore</button>
+  </div></div>`;
+}
+
+function viewBookings() {
+  const up = myUpcoming();
+  const past = db.mine.filter(b => !up.includes(b)).sort((a, b) => (b.date + pad(b.start)).localeCompare(a.date + pad(a.start)));
+  const list = st.bkTab === 'upcoming' ? up : past;
+  return `<div class="screen">
+    <h1 class="page-title">My bookings</h1>
+    <div class="seg"><button class="${st.bkTab === 'upcoming' ? 'on' : ''}" data-act="bkTab" data-t="upcoming">Upcoming (${up.length})</button><button class="${st.bkTab === 'past' ? 'on' : ''}" data-act="bkTab" data-t="past">Past (${past.length})</button></div>
+    ${list.length ? list.map(bookingCard).join('') : `<div class="empty"><div class="e">${st.bkTab === 'upcoming' ? '🗓️' : '🧾'}</div><h3>${st.bkTab === 'upcoming' ? 'No upcoming bookings' : 'No past bookings'}</h3><p>${ui.user ? 'Your appointments will show up here.' : 'Book your first appointment – it takes less than a minute. Already booked? Sign in to see it.'}</p><button class="btn mt16" data-act="go" data-href="#/c/explore">Find a salon</button>${ui.user ? '' : '<button class="btn ghost mt16" style="margin-left:8px" data-act="signIn">Sign in</button>'}</div>`}
+  </div>${tabbar('customer', 'bookings')}`;
+}
+function bookingCard(b) {
+  const s = salonById(b.salonId); const d = parseKey(b.date);
+  const running = isRunning(b);
+  const past = (isPast(b) && !running) || b.status !== 'confirmed';
+  const status = running ? 'running' : b.status === 'confirmed' && isPast(b) ? 'completed' : b.status;
+  const canRate = past && b.status !== 'cancelled' && b.status !== 'noshow' && !b.rated;
+  return `<div class="bk">
+    <div class="bk-top">
+      <div class="bk-date"><small>${MONTHS[d.getMonth()]}</small><b>${d.getDate()}</b></div>
+      <div class="grow" style="min-width:0"><h3 class="ellipsis">${esc(b.salonName)}</h3><p class="small muted">${dateLabel(b.date)} · ${timeLabel(b.start)}</p></div>
+      <span class="status ${status}">${statusLabel(status)}</span>
+    </div>
+    ${delayLine(b)}
+    ${b.status === 'cancelled' && b.cancelledBy && b.cancelledBy !== 'customer' ? `<div class="live-note bad">The salon cancelled this appointment. Sorry for the trouble!</div>` : ''}
+    <div class="bk-lines">
+      <div>${ic('user', 'sm')} ${esc(b.barberName)}</div>
+      <div>${ic('scissors', 'sm')} <span class="ellipsis">${svcNames(b)}</span></div>
+      <div>${ic('clock', 'sm')} ${durLabel(b.duration)} · <b>${inr(b.total)}</b> <span class="muted">· code ${b.code}</span></div>
+    </div>
+    <div class="bk-actions">
+      ${!past && !running ? `<button class="btn danger" data-act="cancelBk" data-id="${b.id}">Cancel</button><a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s?.lat},${s?.lng}">${ic('nav', 'sm')} Directions</a>` : ''}
+      ${canRate ? `<button class="btn" data-act="rateSheet" data-id="${b.id}">${starIc('sm')} Rate ${esc(b.barberName.split(' ')[0])}</button>` : ''}
+      ${b.rated ? `<span class="btn ok" style="pointer-events:none">${ic('check', 'sm')} Rated</span>` : ''}
+      ${past && s ? `<button class="btn ghost" data-act="rebook" data-id="${b.id}">${ic('refresh', 'sm')} Book again</button>` : ''}
+    </div>
+  </div>`;
+}
+const statusLabel = s => ({ noshow: 'No-show', running: 'In chair' }[s] || s);
+
+function rateSheet(b) {
+  const br = barberById(b.barberId) || { name: b.barberName };
+  st.star = 0;
+  return `<div class="center">${barberAvatar(br, 'lg')}<h2 class="mt12">How was ${esc(b.barberName.split(' ')[0])}?</h2><p class="sub">${esc(b.salonName)} · ${dateLabel(b.date)}</p></div>
+  <form data-form="rate" data-id="${b.id}">
+    <div class="star-pick">${[1, 2, 3, 4, 5].map(i => `<button type="button" data-act="star" data-n="${i}">${starIc()}</button>`).join('')}</div>
+    <div class="star-label" id="starLabel">Tap to rate</div>
+    <div class="quick-tags">${['Great cut', 'On time', 'Hygienic', 'Friendly', 'Value for money', 'Good advice'].map(t => `<button type="button" class="chip" data-act="tag" data-t="${t}">${t}</button>`).join('')}</div>
+    <div class="field"><textarea name="comment" maxlength="300" placeholder="Share more about your experience (optional)"></textarea></div>
+    <button class="btn block" type="submit">Submit rating</button>
+  </form>`;
+}
+
+function barberSheet(b) {
+  const r = barberRating(b.id); const s = salonById(b.salonId);
+  const reviews = db.ratings.filter(x => x.barberId === b.id).slice(0, 6);
+  const ns = nextSlot(s, 30, b.id, []);
+  const svcs = servicesOf(s.id).filter(v => b.serviceIds.includes(v.id));
+  return `<div class="center">${barberAvatar(b, 'lg')}<h2 class="mt12">${esc(b.name)}</h2><p class="sub" style="margin-bottom:8px">${esc(b.specialty || 'Stylist')}${b.exp ? ` · ${b.exp} yrs experience` : ''}</p>${ratingHTML(r, true)}</div>
+  ${ns ? `<div class="center mt12"><span class="next-slot">${ic('zap', 'xs')} Next free: ${dateLabel(ns.date)} ${timeLabel(ns.t)}</span></div>` : ''}
+  <div class="tag-row mt16">${svcs.map(v => `<span class="mini-tag">${esc(v.name)}</span>`).join('')}</div>
+  <button class="btn block mt16" data-act="bookWith" data-id="${b.id}">${ic('cal', 'sm')} Book with ${esc(b.name.split(' ')[0])}</button>
+  <h3 class="mt24" style="font-size:16px;font-weight:800;margin-bottom:10px">Reviews</h3>
+  ${reviews.length ? reviews.map(reviewHTML).join('') : '<p class="muted small">No reviews yet.</p>'}`;
+}
+
+function notesSheet() {
+  const list = db.notifications;
+  return `<h2>Notifications</h2><p class="sub">${isBarber() && ui.mode === 'owner' ? 'New bookings and updates' : 'Updates about your appointments'}</p>
+    ${list.length ? list.map(n => `<div class="note ${n.read ? '' : 'unread'} ${n.kind}"><b>${esc(n.title)}</b><p>${esc(n.body)}</p><small>${new Date(n.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</small></div>`).join('') : '<div class="empty" style="padding:24px"><div class="e">🔕</div><p>No notifications yet.</p></div>'}
+    ${alertsPrompt('Turn on phone alerts')}`;
+}
+
+function viewCustomerProfile() {
+  const u = ui.user;
+  const n = myBookings().length;
+  return `<div class="screen">
+    <h1 class="page-title">Profile</h1>
+    <div class="card"><div class="profile-head">${avatar(u?.name || 'Guest', 'lg')}<div><h2>${esc(u?.name || 'Guest')}</h2><p class="muted small">${u ? '+91 ' + esc(u.phone) : 'Not signed in'}</p>${u ? `<p class="muted xs mt8">${n} booking${n === 1 ? '' : 's'}</p>` : ''}</div></div>
+      ${u ? '' : `<button class="btn block mt16" data-act="signIn">${ic('phone', 'sm')} Sign in with mobile number</button>`}
+    </div>
+    ${u ? `<div class="card"><form data-form="customerProfile">
+        <div class="field"><label>Name</label><input class="input" name="name" required maxlength="40" value="${esc(u.name || '')}" placeholder="Your name"/></div>
+        <button class="btn block" type="submit">Save</button>
+      </form></div>` : ''}
+    <div class="card" style="padding:4px 16px">
+      ${u ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>` : ''}
+      ${u ? alertsMenuItem() : ''}
+      <button class="menu-item" data-act="openLocation"><span class="mi">${ic('pin', 'sm')}</span><span class="grow">Location: ${esc(ui.loc?.label || 'Not set')}</span>${ic('right', 'sm')}</button>
+      <button class="menu-item" data-act="setMode" data-mode="owner"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Salon owner / barber login</span>${ic('right', 'sm')}</button>
+      ${u ? `<button class="menu-item red" data-act="customerLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button>` : ''}
+    </div>
+  </div>${tabbar('customer', 'profile')}`;
+}
+
+function locationSheet() {
+  return `<h2>Choose location</h2><p class="sub">We'll show salons closest to you.</p>
+  <button class="btn block" data-act="locate">${ic('target', 'sm')} Use my current location</button>
+  <h3 class="mt24 xs muted" style="text-transform:uppercase;letter-spacing:.8px;font-weight:800">Or pick a city</h3>
+  ${Object.keys(CITIES).map(c => `<button class="city-opt" data-act="pickCity" data-c="${c}"><span class="mi" style="width:36px;height:36px;border-radius:11px;background:var(--bg);display:grid;place-items:center">🏙️</span><span class="grow">${c}</span>${ui.loc?.label === c ? ic('check', 'sm') : ''}</button>`).join('')}`;
+}
+
+/* =========================================================
+   VIEWS – salon owner & barbers
+   ========================================================= */
+function viewOwnerLogin() {
+  if (auth.mode !== 'owner') startAuth({ mode: 'owner', cta: `Get OTP ${ic('right', 'sm')}`, after: async () => { auth.mode = null; go(ui.role ? '#/o/dashboard' : '#/o/setup'); } });
+  return `<div class="screen no-tab">
+    <div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
+    <div class="brand"><span class="logo">${ic('scissors')}</span>TrimSlot for Business</div>
+    <h1 class="greet mt24">Grow your salon with <span>online bookings</span></h1>
+    <p class="muted mt12" style="line-height:1.5">Owners: list your salon for free. Barbers: sign in with the mobile number your owner added to see your queue and sales.</p>
+    <div class="card mt24"><div id="authBox">${authHTML()}</div></div>
+    ${cfg.demoPhone ? `<div class="grid2"><button class="btn outline" data-act="demoLogin" data-phone="${cfg.demoPhone}">💈 Demo owner</button><button class="btn outline" data-act="demoLogin" data-barber="1">✂️ Demo barber</button></div><p class="hint center">Demo logins work in test mode only</p>` : ''}
+  </div>`;
+}
+
+function salonForm(s) {
+  const v = s || { type: 'men', city: ui.loc?.label && CITIES[ui.loc.label] ? ui.loc.label : 'Bengaluru', open: '09:00', close: '21:00', closedDays: [] };
+  return `<form data-form="salon">
+    <div class="field"><label>Salon name</label><input class="input" name="name" required maxlength="50" value="${esc(v.name || '')}" placeholder="e.g. Royal Cuts"/></div>
+    <div class="grid2">
+      <div class="field"><label>Salon for</label><select name="type">${['men', 'women', 'unisex'].map(t => `<option value="${t}" ${v.type === t ? 'selected' : ''}>${typeLabel(t)}</option>`).join('')}</select></div>
+      <div class="field"><label>City</label><select name="city">${Object.keys(CITIES).map(c => `<option ${v.city === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+    </div>
+    <div class="field"><label>Area / locality</label><input class="input" name="area" required maxlength="40" value="${esc(v.area || '')}" placeholder="e.g. Koramangala"/></div>
+    <div class="field"><label>Full address</label><input class="input" name="address" required maxlength="120" value="${esc(v.address || '')}" placeholder="Shop no, street, landmark"/></div>
+    <div class="field"><label>Salon location on map</label>
+      <input type="hidden" name="lat" value="${v.lat ?? ''}"/><input type="hidden" name="lng" value="${v.lng ?? ''}"/>
+      <button type="button" class="btn ghost block" data-act="salonLocate">${ic('target', 'sm')} <span id="locTxt">${v.lat ? `Pinned (${(+v.lat).toFixed(4)}, ${(+v.lng).toFixed(4)})` : 'Use current location (be at your salon)'}</span></button>
+      <div class="hint">Helps customers nearby find you. If skipped, we use your city centre.</div></div>
+    <div class="field"><label>Salon phone</label><div class="phone-wrap"><span>+91</span><input name="phone" required inputmode="numeric" maxlength="10" value="${esc(v.phone || ui.user?.phone || '')}"/></div></div>
+    <div class="grid2">
+      <div class="field"><label>Opening time</label><input class="input" type="time" name="open" required value="${v.open}"/></div>
+      <div class="field"><label>Closing time</label><input class="input" type="time" name="close" required value="${v.close}"/></div>
+    </div>
+    <div class="field"><label>Weekly holiday (tap to mark closed)</label><div class="day-chips">${DAYS.map((d, i) => `<label><input type="checkbox" name="closed" value="${i}" ${v.closedDays.includes(i) ? 'checked' : ''}/><span>${d}</span></label>`).join('')}</div></div>
+    <div class="field"><label>About (optional)</label><textarea name="about" maxlength="200" placeholder="What makes your salon special?">${esc(v.about || '')}</textarea></div>
+    <button class="btn block" type="submit">${s ? 'Save changes' : 'Create salon & continue'}</button>
+  </form>`;
+}
+function viewOwnerSetup() {
+  return `<div class="screen no-tab">
+    <div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button><div><h1>Set up your salon</h1><p class="muted small">Step 1 of 2 · then add barbers & services</p></div></div>
+    <div class="banner" style="margin:0 0 14px">Are you a barber? Ask your salon owner to add your mobile number (+91 ${esc(ui.user.phone)}) to your barber profile, then sign in again.</div>
+    <div class="card">${salonForm(null)}</div>
+  </div>`;
+}
+
+/* ---- staff dashboard: queue, start/finish, walk-ins ---- */
+function staffList() {
+  return db.staffBookings.filter(b => st.oBarber === 'all' || isBarber() || b.barberId === st.oBarber);
+}
+function viewStaffDashboard() {
+  const s = staffSalon(); const me = myBarber();
+  const today = todayKey();
+  const list = staffList();
+  const dayBks = list.filter(b => b.date === st.oDate).sort((a, b) => a.start - b.start);
+  const active = dayBks.filter(b => b.status !== 'cancelled' && b.status !== 'noshow');
+  const done = dayBks.filter(b => b.status === 'completed');
+  const waiting = dayBks.filter(b => b.status === 'confirmed' && !b.startedAt);
+  const running = list.filter(b => b.date === today && isRunning(b));
+  const dates = Array.from({ length: 10 }, (_, i) => addDays(today, i - 2));
+  const noSetup = isOwner() && (!db.team.length || !db.services.some(v => v.salonId === s.id));
+  return `<div class="screen">
+    <div class="topbar">
+      <div class="row" style="min-width:0">${me ? barberAvatar(me, 'sm') : `<span class="pin" style="width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:22px;background:hsl(${s.hue} 80% 92%)">${typeEmoji(s.type)}</span>`}
+        <div style="min-width:0"><small class="muted xs bold">${me ? esc(s.name) : `Welcome back, ${esc((ui.user.name || 'there').split(' ')[0])}`}</small><h1 class="ellipsis" style="font-size:19px;font-weight:800">${me ? esc(me.name) : esc(s.name)}</h1></div></div>
+      ${me ? `<button class="icon-btn bell" data-act="openNotes" aria-label="Notifications">${ic('bell')}${unreadCount() ? `<span class="dot-badge">${unreadCount()}</span>` : ''}</button>` : ''}
+      ${isOwner() ? `<button class="row small bold" data-act="toggleAccepting" title="Accept online bookings"><span class="switch ${s.accepting !== false ? 'on' : ''}"></span></button>` : ''}
+    </div>
+    ${isOwner() && s.accepting === false ? `<div class="banner" style="background:var(--danger-soft);color:var(--danger)">Online bookings are paused. Customers can't see your salon.</div>` : ''}
+    ${me && ['off', 'ios-install'].includes(alertsStatus()) ? `<div class="banner">${ic('bell')}<span class="grow">Get a phone alert for every new booking, even when the app is closed.</span><button class="btn sm" data-act="${alertsStatus() === 'off' ? 'enableAlerts' : 'iosHelp'}">Turn on</button></div>` : ''}
+    ${noSetup ? `<div class="banner">${ic('zap')}<span class="grow">Add at least one barber and one service so customers can book.</span><button class="btn sm" data-act="go" data-href="#/o/manage">Add</button></div>` : ''}
+
+    ${isOwner() && db.team.length > 1 ? `<div class="chips scroll-x" style="margin-top:4px">
+      <button class="chip ${st.oBarber === 'all' ? 'on' : ''}" data-act="oBarber" data-id="all">${ic('users', 'sm')} All</button>
+      ${db.team.filter(b => b.active).map(b => `<button class="chip ${st.oBarber === b.id ? 'on' : ''}" data-act="oBarber" data-id="${b.id}">${barberAvatar(b, 'xxs')} ${esc(b.name.split(' ')[0])}</button>`).join('')}
+    </div>` : ''}
+
+    ${running.map(b => `<div class="chair-card">
+      <div class="row between"><small class="k">✂️ In the chair${isOwner() ? ` · ${esc(b.barberName)}` : ''}</small><span class="timer ${elapsedMin(b) > b.duration ? 'over' : ''}">${elapsedMin(b)} / ${b.duration} min</span></div>
+      <h3>${esc(b.customerName)}</h3><p>${svcNames(b)}</p>
+      ${elapsedMin(b) > b.duration ? `<p class="over-note">Over time by ${elapsedMin(b) - b.duration} min – next customers are told about the delay.</p>` : ''}
+      <button class="btn white block mt12" data-act="finishBk" data-id="${b.id}">${ic('check', 'sm')} Mark as finished</button>
+    </div>`).join('')}
+
+    <div class="stats">
+      <div class="stat hl"><small>${st.oDate === today ? 'Today' : dateLabel(st.oDate)}</small><b>${active.length} <span style="font-size:13px;font-weight:600;opacity:.8">booking${active.length === 1 ? '' : 's'}</span></b></div>
+      <div class="stat"><small>Done · earned</small><b>${done.length} · ${inr(done.reduce((a, b) => a + b.total, 0))}</b></div>
+    </div>
+    <div class="section-head"><h2>${isBarber() ? 'My queue' : 'Schedule'}</h2><span>${waiting.length} waiting</span></div>
+    <div class="scroll-x" style="margin-bottom:14px">${dates.map(k => { const d = parseKey(k); const n = list.filter(b => b.date === k && b.status !== 'cancelled').length; return `<button class="date-chip ${st.oDate === k ? 'on' : ''}" data-act="oDate" data-d="${k}"><small>${k === today ? 'Today' : DAYS[d.getDay()]}</small><b>${d.getDate()}</b><small style="font-size:10px">${n ? n + ' bk' : '·'}</small></button>`; }).join('')}</div>
+    ${dayBks.length ? dayBks.map(staffBookingRow).join('') : `<div class="empty"><div class="e">☕</div><h3>No bookings</h3><p>${s.closedDays.includes(parseKey(st.oDate).getDay()) ? 'Salon is closed on this day.' : 'Nothing scheduled for this day yet.'}</p></div>`}
+  </div>
+  <button class="fab wide" data-act="walkinSheet" aria-label="Add walk-in">${ic('plus')} Walk-in</button>
+  ${tabbar('owner', 'dashboard')}`;
+}
+function staffBookingRow(b) {
+  const running = isRunning(b);
+  const status = running ? 'running' : b.status;
+  const today = b.date === todayKey();
+  const firstWaiting = today && b.status === 'confirmed' && !running;
+  return `<div class="o-bk ${b.status === 'cancelled' || b.status === 'noshow' ? 'dim' : ''} ${running ? 'live' : ''}">
+    <div class="t"><b>${shortTime(b.start)}</b><small>${durLabel(b.duration)}</small></div>
+    <div class="grow" style="min-width:0">
+      <div class="row between"><h4 class="ellipsis">${esc(b.customerName)}</h4><span class="status ${status}">${statusLabel(status)}</span></div>
+      <p>${svcNames(b)}</p>
+      <p>${isOwner() ? `✂️ ${esc(b.barberName)} · ` : ''}<b style="color:var(--ink)">${inr(b.total)}</b>${b.source === 'walkin' ? ' · <span class="src">Walk-in</span>' : ''}</p>
+      ${b.status === 'confirmed' && !running && today && b.delayMin >= 5 ? `<p class="late">⏱ ~${b.delayMin} min behind · customer ${b.delayMin >= 10 ? 'notified' : 'not yet notified'}</p>` : ''}
+      ${b.status === 'confirmed' ? `<div class="acts">
+        ${running ? `<button class="btn" data-act="finishBk" data-id="${b.id}">${ic('check', 'xs')} Finish</button>`
+          : firstWaiting ? `<button class="btn" data-act="startBk" data-id="${b.id}">${ic('play', 'xs')} Start</button>` : ''}
+        ${b.customerPhone ? `<a class="btn ghost" href="tel:+91${esc(b.customerPhone)}">${ic('phone', 'xs')} Call</a>` : ''}
+        ${!running && today ? `<button class="btn outline" data-act="oStatus" data-id="${b.id}" data-s="noshow">No-show</button>` : ''}
+        ${!running ? `<button class="btn danger" data-act="cancelStaff" data-id="${b.id}">Cancel</button>` : ''}
+      </div>` : ''}
+    </div>
+  </div>`;
+}
+
+/* ---- walk-in / phone booking ---- */
+const wk = { name: '', phone: '', serviceIds: [], barberId: null, date: null, start: null };
+function walkinTimes(s, barberId, date, duration) {
+  if (!barberId || !duration) return [];
+  const isToday = date === todayKey();
+  const busy = db.staffBookings.filter(b => b.barberId === barberId && b.date === date && b.status !== 'cancelled' && b.status !== 'noshow' && !(b.status === 'completed' && b.finishedAt));
+  const runningNow = busy.some(isRunning);
+  const free = t => !busy.some(b => !isRunning(b) && t < b.start + b.duration && b.start < t + duration) && !(runningNow && isToday && t < nowMin() + 5);
+  const out = [];
+  const nowRounded = Math.ceil(nowMin() / 5) * 5;
+  if (isToday && free(nowRounded) && !runningNow) out.push({ v: 'now', l: `Now (${timeLabel(nowRounded)})` });
+  let t = isToday ? Math.max(toMin(s.open), Math.ceil(nowMin() / 15) * 15) : toMin(s.open);
+  for (; t + duration <= toMin(s.close) + 30; t += 15) if (free(t) && !(out[0]?.v === 'now' && t === nowRounded)) out.push({ v: String(t), l: timeLabel(t) });
+  return out;
+}
+function walkinHTML() {
+  const s = staffSalon();
+  const svcs = db.services.filter(v => v.salonId === s.id);
+  const chosen = wk.serviceIds.map(svcById).filter(Boolean);
+  const duration = chosen.reduce((a, v) => a + v.duration, 0), total = chosen.reduce((a, v) => a + v.price, 0);
+  const team = isBarber() ? [myBarber()].filter(Boolean) : db.team.filter(b => b.active);
+  const eligible = team.filter(b => offersAll(b, wk.serviceIds));
+  if (!eligible.some(b => b.id === wk.barberId)) wk.barberId = eligible[0]?.id || null;
+  const dates = Array.from({ length: 7 }, (_, i) => addDays(todayKey(), i));
+  const times = walkinTimes(s, wk.barberId, wk.date, duration);
+  if (!times.some(t => t.v === wk.start)) wk.start = times[0]?.v || null;
+  return `<form data-form="walkin">
+    <div class="grid2">
+      <div class="field"><label>Customer name</label><input class="input" name="name" data-wk="name" required maxlength="40" value="${esc(wk.name)}" placeholder="Name"/></div>
+      <div class="field"><label>Mobile (optional)</label><input class="input" name="phone" data-wk="phone" inputmode="numeric" maxlength="10" value="${esc(wk.phone)}" placeholder="For updates"/></div>
+    </div>
+    <div class="field"><label>Services</label><div class="check-chips">${svcs.map(v => `<button type="button" class="chip ${wk.serviceIds.includes(v.id) ? 'on' : ''}" data-act="wkSvc" data-id="${v.id}">${esc(v.name)} · ${inr(v.price)}</button>`).join('')}</div></div>
+    ${isOwner() ? `<div class="field"><label>Barber</label>${eligible.length ? `<select name="barberId" data-change="wkBarber">${eligible.map(b => `<option value="${b.id}" ${b.id === wk.barberId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<p class="hint">${wk.serviceIds.length ? 'No barber does all of these services.' : 'Pick services first.'}</p>`}</div>` : ''}
+    <div class="grid2">
+      <div class="field"><label>Date</label><select name="date" data-change="wkDate">${dates.map(k => `<option value="${k}" ${k === wk.date ? 'selected' : ''}>${dateLabel(k)}</option>`).join('')}</select></div>
+      <div class="field"><label>Time</label>${times.length ? `<select name="start" data-change="wkStart">${times.map(t => `<option value="${t.v}" ${t.v === wk.start ? 'selected' : ''}>${t.l}</option>`).join('')}</select>` : `<p class="hint" style="margin-top:14px">${duration ? 'No free time' : '—'}</p>`}</div>
+    </div>
+    <button class="btn block mt8" type="submit" ${chosen.length && wk.barberId && wk.start ? '' : 'disabled'}>${ic('plus', 'sm')} Add walk-in${chosen.length ? ` · ${inr(total)} · ${durLabel(duration)}` : ''}</button>
+  </form>`;
+}
+const rerenderWalkin = () => { const b = $('#walkinBox'); if (b) b.innerHTML = walkinHTML(); };
+
+/* ---- sales ---- */
+function viewSales() {
+  const days = st.salesDays; const today = todayKey(); const from = addDays(today, -(days - 1));
+  const done = db.staffBookings.filter(b => b.status === 'completed' && b.date >= from && b.date <= today);
+  const revenue = done.reduce((a, b) => a + b.total, 0);
+  const walkins = done.filter(b => b.source === 'walkin').length;
+  const byBarber = {}; const bySvc = {};
+  done.forEach(b => {
+    (byBarber[b.barberId] ||= { name: b.barberName, n: 0, total: 0 }); byBarber[b.barberId].n++; byBarber[b.barberId].total += b.total;
+    b.services.forEach(v => { (bySvc[v.name] ||= { n: 0, total: 0 }); bySvc[v.name].n++; bySvc[v.name].total += v.price; });
+  });
+  const top = Object.entries(bySvc).sort((a, b) => b[1].total - a[1].total).slice(0, 6);
+  const maxB = Math.max(1, ...Object.values(byBarber).map(x => x.total));
+  const cancelled = db.staffBookings.filter(b => b.date >= from && b.date <= today && (b.status === 'cancelled' || b.status === 'noshow')).length;
+  return `<div class="screen">
+    <h1 class="page-title">${isBarber() ? 'My sales' : 'Sales'}</h1>
+    <div class="seg">${[[1, 'Today'], [7, '7 days'], [30, '30 days']].map(([d, l]) => `<button class="${days === d ? 'on' : ''}" data-act="salesDays" data-d="${d}">${l}</button>`).join('')}</div>
+    <div class="stats" style="margin-top:0">
+      <div class="stat hl"><small>Revenue</small><b>${inr(revenue)}</b></div>
+      <div class="stat"><small>Services done</small><b>${done.length}</b></div>
+      <div class="stat"><small>Walk-ins</small><b>${walkins}</b></div>
+      <div class="stat"><small>Cancelled / no-show</small><b>${cancelled}</b></div>
+    </div>
+    ${isOwner() ? `<div class="section-head"><h2>By barber</h2></div>
+      ${Object.keys(byBarber).length ? Object.entries(byBarber).sort((a, b) => b[1].total - a[1].total).map(([id, x]) => `<div class="list-item">${barberAvatar(barberById(id) || { name: x.name }, 'sm')}<div class="grow" style="min-width:0"><h4>${esc(x.name)}</h4><div class="bar"><span style="width:${Math.round(x.total / maxB * 100)}%"></span></div><p>${x.n} service${x.n === 1 ? '' : 's'}</p></div><b>${inr(x.total)}</b></div>`).join('') : '<p class="muted small">No completed services in this period.</p>'}` : ''}
+    <div class="section-head"><h2>Top services</h2></div>
+    ${top.length ? top.map(([n, x]) => `<div class="list-item"><div class="grow"><h4>${esc(n)}</h4><p>${x.n}×</p></div><b>${inr(x.total)}</b></div>`).join('') : '<p class="muted small">Mark services as finished to see sales here.</p>'}
+    <p class="hint center mt16">Sales count services marked as finished. Customers pay at the salon.</p>
+  </div>${tabbar('owner', 'sales')}`;
+}
+
+/* ---- owner: team, services, details ---- */
+function viewOwnerManage() {
+  const s = staffSalon();
+  const tab = st.oTab;
+  const svcAll = db.services.filter(v => v.salonId === s.id);
+  let body = '';
+  if (tab === 'barbers') {
+    const list = db.team;
+    body = list.length ? list.map(b => { const r = barberRating(b.id); return `<div class="list-item ${b.active ? '' : 'inactive'}">${barberAvatar(b, 'sm')}<div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.name)}</h4><p class="ellipsis">${b.serviceIds.length}/${svcAll.length} services${b.exp ? ` · ${b.exp} yrs` : ''}</p><p>${r.n ? `⭐ ${r.avg.toFixed(1)} (${r.n})` : 'No ratings yet'} · ${b.phone ? '<span class="ok-text">App login ✓</span>' : '<span class="muted">No login</span>'}</p></div><button class="switch ${b.active ? 'on' : ''}" data-act="toggleBarber" data-id="${b.id}" title="Available for booking"></button><button class="mini-btn" data-act="barberForm" data-id="${b.id}">${ic('edit', 'sm')}</button></div>`; }).join('')
+      : `<div class="empty"><div class="e">💇‍♂️</div><h3>No barbers yet</h3><p>Add your team so customers can pick their favourite.</p><button class="btn mt16" data-act="barberForm">${ic('plus', 'sm')} Add barber</button></div>`;
+  } else if (tab === 'services') {
+    const cats = [...new Set(svcAll.map(v => v.category))];
+    body = svcAll.length ? cats.map(c => `<div class="svc-group"><h3>${esc(c)}</h3>${svcAll.filter(v => v.category === c).map(v => { const by = db.team.filter(b => b.serviceIds.includes(v.id)); return `<div class="list-item"><div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(v.name)}</h4><p>${durLabel(v.duration)} · ${by.length ? `by ${by.map(b => esc(b.name.split(' ')[0])).join(', ')}` : '<span style="color:var(--danger)">No barber assigned</span>'}</p></div><b>${inr(v.price)}</b><button class="mini-btn" data-act="serviceForm" data-id="${v.id}">${ic('edit', 'sm')}</button></div>`; }).join('')}</div>`).join('')
+      : `<div class="empty"><div class="e">🧴</div><h3>No services yet</h3><p>Add services with price and duration.</p><button class="btn mt16" data-act="serviceForm">${ic('plus', 'sm')} Add service</button></div>`;
+  } else {
+    body = `<div class="card">${salonForm(s)}</div>`;
+  }
+  return `<div class="screen">
+    <h1 class="page-title">My salon</h1>
+    <div class="seg">${[['barbers', 'Barbers'], ['services', 'Services'], ['details', 'Details']].map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="oTab" data-t="${k}">${l}</button>`).join('')}</div>
+    ${body}
+  </div>
+  ${tab !== 'details' ? `<button class="fab" data-act="${tab === 'barbers' ? 'barberForm' : 'serviceForm'}" aria-label="Add">${ic('plus')}</button>` : ''}
+  ${tabbar('owner', 'manage')}`;
+}
+function photoPicker(b, act = 'pickPhoto') {
+  const preview = st.pendingPhoto !== undefined ? (st.pendingPhoto ? { name: b?.name, photo: st.pendingPhoto } : { name: b?.name || '?' }) : b;
+  return `<div class="photo-pick">
+    <label>${barberAvatar(preview || { name: '?' }, 'lg')}<span class="cam">${ic('camera', 'sm')}</span><input type="file" accept="image/*" data-change="${act}" hidden /></label>
+    <div><b>Profile photo</b><p class="hint" style="margin-top:2px">Customers see this when choosing a barber.</p>
+    ${(preview && preview.photo) ? `<button type="button" class="link" style="font-size:13px;color:var(--danger)" data-act="${act === 'selfPhoto' ? 'removeSelfPhoto' : 'removePhoto'}">Remove photo</button>` : ''}</div>
+  </div>`;
+}
+function barberFormSheet(b) {
+  const s = staffSalon();
+  const svcs = db.services.filter(v => v.salonId === s.id);
+  const on = id => b ? b.serviceIds.includes(id) : true;
+  return `<h2>${b ? 'Edit barber' : 'Add barber'}</h2><p class="sub">Customers will see this profile while booking.</p>
+  <form data-form="barber" data-id="${b?.id || ''}">
+    <div id="photoBox">${photoPicker(b)}</div>
+    <div class="field mt16"><label>Full name</label><input class="input" name="name" required maxlength="40" value="${esc(b?.name || '')}" placeholder="e.g. Ravi Kumar"/></div>
+    <div class="grid2">
+      <div class="field"><label>Speciality</label><input class="input" name="specialty" maxlength="40" value="${esc(b?.specialty || '')}" placeholder="e.g. Fades"/></div>
+      <div class="field"><label>Experience (yrs)</label><input class="input" name="exp" type="number" min="0" max="60" value="${b?.exp ?? ''}" placeholder="5"/></div>
+    </div>
+    <div class="field"><label>Barber's mobile (for their app login)</label><div class="phone-wrap"><span>+91</span><input name="phone" inputmode="numeric" maxlength="10" value="${esc(b?.phone || '')}" placeholder="Optional"/></div><div class="hint">They sign in under “I own or work at a salon” and see only their own bookings & sales.</div></div>
+    <div class="field"><label class="row between">Services this barber does <button type="button" class="link" style="font-size:12px" data-act="toggleAllChecks">Select all</button></label>
+      <div class="check-list">${svcs.map(v => `<label class="check"><input type="checkbox" name="serviceIds" value="${v.id}" ${on(v.id) ? 'checked' : ''}/><span>${esc(v.name)}</span><small>${inr(v.price)}</small></label>`).join('') || '<p class="hint">Add services first – you can assign them here later.</p>'}</div></div>
+    <button class="btn block" type="submit">${b ? 'Save' : 'Add barber'}</button>
+    ${b ? `<button type="button" class="btn danger block mt8" data-act="deleteBarber" data-id="${b.id}">${ic('trash', 'sm')} Remove barber</button>` : ''}
+  </form>`;
+}
+function serviceFormSheet(v) {
+  const s = staffSalon();
+  const svcAll = db.services.filter(x => x.salonId === s.id);
+  const cats = [...new Set([...svcAll.map(x => x.category), 'Hair', 'Beard', 'Skin', 'Spa', 'Nails', 'Colour', 'Combo'])];
+  const on = b => v ? b.serviceIds.includes(v.id) : b.active;
+  return `<h2>${v ? 'Edit service' : 'Add service'}</h2><p class="sub">Duration is used to calculate free time slots.</p>
+  <form data-form="service" data-id="${v?.id || ''}">
+    <div class="field"><label>Service name</label><input class="input" name="name" required maxlength="40" value="${esc(v?.name || '')}" placeholder="e.g. Haircut"/></div>
+    <div class="field"><label>Category</label><input class="input" name="category" list="cats" required maxlength="20" value="${esc(v?.category || 'Hair')}"/><datalist id="cats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+    <div class="grid2">
+      <div class="field"><label>Price (₹)</label><input class="input" name="price" type="number" min="0" max="100000" required value="${v?.price ?? ''}" placeholder="300"/></div>
+      <div class="field"><label>Duration</label><select name="duration">${[10, 15, 20, 30, 40, 45, 50, 60, 75, 90, 120, 150, 180].map(m => `<option value="${m}" ${(v?.duration ?? 30) === m ? 'selected' : ''}>${durLabel(m)}</option>`).join('')}</select></div>
+    </div>
+    <div class="field"><label class="row between">Who does this service? <button type="button" class="link" style="font-size:12px" data-act="toggleAllChecks">Select all</button></label>
+      <div class="check-list">${db.team.map(b => `<label class="check"><input type="checkbox" name="barberIds" value="${b.id}" ${on(b) ? 'checked' : ''}/>${barberAvatar(b, 'xxs')}<span>${esc(b.name)}</span>${b.active ? '' : '<small>hidden</small>'}</label>`).join('') || '<p class="hint">Add barbers first.</p>'}</div></div>
+    <button class="btn block" type="submit">${v ? 'Save' : 'Add service'}</button>
+    ${v ? `<button type="button" class="btn danger block mt8" data-act="deleteService" data-id="${v.id}">${ic('trash', 'sm')} Delete service</button>` : ''}
+  </form>`;
+}
+
+function viewStaffProfile() {
+  const s = staffSalon(); const u = ui.user; const me = myBarber();
+  const reviews = db.ratings.filter(r => r.salonId === s.id && r.comment && (!me || r.barberId === me.id)).slice(0, 5);
+  return `<div class="screen">
+    <h1 class="page-title">Profile</h1>
+    <div class="card">
+      ${me ? `<div id="photoBox">${photoPicker(me, 'selfPhoto')}</div><div class="mt16"><h2 style="font-size:20px;font-weight:800">${esc(me.name)}</h2><p class="muted small">+91 ${esc(u.phone)} · Barber at ${esc(s.name)}</p>${ratingHTML(barberRating(me.id), true)}</div>`
+        : `<div class="profile-head">${avatar(u.name || 'Owner', 'lg')}<div><h2>${esc(u.name || 'Salon owner')}</h2><p class="muted small">+91 ${esc(u.phone)}</p><p class="muted xs mt8">Owner · ${esc(s.name)}</p></div></div>`}
+    </div>
+    <div class="card" style="padding:4px 16px">
+      ${me ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>${alertsMenuItem()}` : ''}
+      <button class="menu-item" data-act="go" data-href="#/c/salon/${s.id}" data-mode-switch="customer"><span class="mi">👀</span><span class="grow">See salon as a customer</span>${ic('right', 'sm')}</button>
+      <button class="menu-item" data-act="setMode" data-mode="customer"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Switch to customer app</span>${ic('right', 'sm')}</button>
+      <button class="menu-item red" data-act="ownerLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button>
+    </div>
+    ${reviews.length ? `<div class="section-head"><h2>Latest reviews</h2></div>${reviews.map(reviewHTML).join('')}` : ''}
+  </div>${tabbar('owner', 'profile')}`;
+}
+
+function viewNotFound() {
+  return `<div class="screen"><div class="empty"><div class="e">🤷</div><h3>Page not found</h3><button class="btn mt16" data-act="go" data-href="#/">Go home</button></div></div>`;
+}
+
+/* ---------------- image helper: square-crop & shrink before upload ---------------- */
+function resizeImage(file, size = 360) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) return reject(new Error('Please choose an image'));
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const side = Math.min(img.width, img.height);
+      const c = document.createElement('canvas'); c.width = c.height = size;
+      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read this image')); };
+    img.src = url;
+  });
+}
+
+/* =========================================================
+   Router
+   ========================================================= */
+let lastPath = null;
+function render() {
+  const path = location.hash.replace(/^#/, '') || '/';
+  const [, side, page, id] = path.split('/');
+  let html;
+
+  if (!side) {
+    if (ui.mode === 'customer') return go('#/c/explore');
+    if (ui.mode === 'owner') return go('#/o/dashboard');
+    html = viewLanding();
+  } else if (side === 'c') {
+    if (ui.mode !== 'customer') { ui.mode = 'customer'; saveUI(); }
+    if (!ui.loc) { ui.loc = { ...CITIES.Bengaluru, label: 'Bengaluru', approx: true }; saveUI(); }
+    html = ({
+      explore: () => viewExplore(), salon: () => viewSalon(id), book: () => viewBook(id),
+      success: () => viewSuccess(id), bookings: () => viewBookings(), profile: () => viewCustomerProfile(),
+    }[page] || viewNotFound)();
+  } else if (side === 'o') {
+    if (ui.mode !== 'owner') { ui.mode = 'owner'; saveUI(); }
+    if (!ui.user) { if (page !== 'login') return go('#/o/login'); html = viewOwnerLogin(); }
+    else if (!ui.role || !staffSalon()) { if (page !== 'setup') return go('#/o/setup'); html = viewOwnerSetup(); }
+    else {
+      const v = { dashboard: viewStaffDashboard, sales: viewSales, profile: viewStaffProfile, ...(isOwner() ? { manage: viewOwnerManage } : {}) }[page];
+      if (!v) return go('#/o/dashboard');
+      html = v();
+    }
+  } else html = viewNotFound();
+
+  $('#app').innerHTML = html;
+  if (path !== lastPath) { window.scrollTo(0, 0); closeSheet(); lastPath = path; }
+  if (side === 'c' && page === 'explore' && !ui.askedLoc) { ui.askedLoc = true; saveUI(); A.locate(null, null, true); }
+}
+window.addEventListener('hashchange', render);
+async function reload() { await refreshAll(); render(); }
+async function afterLogin(r) {
+  setSession(r); auth.mode = null;
+  await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush()]);
+}
+
+/* =========================================================
+   Actions (may be async – errors are shown as toasts)
+   ========================================================= */
+const A = {
+  go: el => go(el.dataset.href),
+  back: () => { if (history.length > 1) history.back(); else go('#/'); },
+  closeSheet,
+  setMode: el => {
+    const m = el.dataset.mode || null; ui.mode = m; saveUI();
+    go(m === 'customer' ? '#/c/explore' : m === 'owner' ? '#/o/dashboard' : '#/');
+  },
+  filter: el => { st.filter = el.dataset.f; if (st.filter === 'near' && (!ui.loc || ui.loc.approx)) toast('Showing within 5 km of ' + (ui.loc?.label || 'you')); render(); },
+  openLocation: () => openSheet(locationSheet()),
+  pickCity: el => { const c = el.dataset.c; ui.loc = { ...CITIES[c], label: c, approx: true }; saveUI(); closeSheet(); render(); toast(`Showing salons in ${c}`); },
+  locate: (el, e, silent) => {
+    if (!navigator.geolocation) { if (!silent) toast('Location not supported on this device'); return; }
+    if (!silent) toast('Finding your location…');
+    navigator.geolocation.getCurrentPosition(p => {
+      const loc = { lat: p.coords.latitude, lng: p.coords.longitude };
+      const city = Object.entries(CITIES).map(([n, c]) => [n, haversine(loc, c)]).sort((a, b) => a[1] - b[1])[0];
+      ui.loc = { ...loc, label: city[1] < 40 ? `Near ${city[0]}` : 'Current location' }; saveUI();
+      closeSheet(); render(); toast('📍 Showing salons nearest to you');
+    }, () => { if (!silent) { toast('Couldn’t get location – please pick your city'); openSheet(locationSheet()); } }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 300000 });
+  },
+  quickBook: (el, e) => { e.stopPropagation(); go('#/c/book/' + el.dataset.id); },
+  share: async el => {
+    const s = salonById(el.dataset.id); const url = location.href;
+    try { if (navigator.share) await navigator.share({ title: s.name, text: `Book a slot at ${s.name} on TrimSlot`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch (err) { /* cancelled */ }
+  },
+  toggleSvc: el => {
+    const v = svcById(el.dataset.id); const c = cartOf(v.salonId);
+    const i = c.indexOf(v.id); if (i >= 0) c.splice(i, 1); else c.push(v.id);
+    const b = st.book;
+    if (b.salonId === v.salonId && b.barberId !== 'any') {
+      const br = barberById(b.barberId);
+      if (br && !offersAll(br, c)) { b.barberId = 'any'; toast(`${br.name.split(' ')[0]} doesn't do ${v.name} – showing any stylist`); }
+    }
+    render();
+  },
+  barberSheet: el => openSheet(barberSheet(barberById(el.dataset.id))),
+  bookWith: el => {
+    const b = barberById(el.dataset.id);
+    const c = cartOf(b.salonId); for (let i = c.length - 1; i >= 0; i--) if (!b.serviceIds.includes(c[i])) c.splice(i, 1);
+    st.book = { salonId: b.salonId, barberId: b.id, date: null, start: null };
+    closeSheet(); go('#/c/book/' + b.salonId);
+  },
+  pickBarber: el => { st.book.barberId = el.dataset.id; st.book.start = null; render(); },
+  pickDate: el => { st.book.date = el.dataset.d; st.book.start = null; render(); },
+  pickSlot: el => { st.book.start = +el.dataset.t; render(); },
+  nextFree: () => {
+    const s = salonById(st.book.salonId); const c = cartTotals(s.id);
+    const ns = nextSlot(s, c.duration, st.book.barberId, c.ids);
+    if (ns) { st.book.date = ns.date; st.book.start = null; render(); } else toast('No free slots in the next 2 weeks');
+  },
+  openConfirm: () => openSheet(confirmSheet()),
+  switchAccount: async () => { await logout(); openSheet(confirmSheet()); },
+  signIn: () => {
+    startAuth({ after: async () => { closeSheet(); render(); toast(`Welcome${ui.user.name ? ', ' + ui.user.name.split(' ')[0] : ''}!`); } });
+    openSheet(`<h2>Sign in</h2><p class="sub">Use your mobile number to see and manage your bookings.</p><div id="authBox">${authHTML()}</div>`);
+  },
+  authEdit: () => { auth.step = 'phone'; auth.devCode = null; rerenderAuth(); },
+  authResend: async () => {
+    const r = await api('/auth/otp', { method: 'POST', body: { phone: auth.phone } });
+    auth.devCode = r.devCode || null; rerenderAuth(); toast('New OTP sent');
+  },
+  openNotes: async () => {
+    openSheet(notesSheet());
+    if (unreadCount()) { await api('/notifications/read', { method: 'POST' }); db.notifications.forEach(n => { n.read = true; }); render(); }
+  },
+  enableAlerts: async () => {
+    if (await enablePush()) { toast('🔔 Phone alerts are on'); api('/push/test', { method: 'POST' }).catch(() => {}); }
+    if ($('#sheetRoot').innerHTML && !$('.steps-list')) openSheet(notesSheet());
+    render();
+  },
+  testAlerts: async () => { const r = await api('/push/test', { method: 'POST' }); toast(r.sent ? 'Test alert sent – check your notifications' : 'Alerts are off on this phone'); },
+  iosHelp: () => openSheet(iosInstallSheet()),
+  bkTab: el => { st.bkTab = el.dataset.t; render(); },
+  cancelBk: async el => {
+    const b = findBooking(el.dataset.id);
+    if (!confirm(`Cancel your booking at ${b.salonName} on ${dateLabel(b.date)}, ${timeLabel(b.start)}?`)) return;
+    await api(`/bookings/${b.id}/cancel`, { method: 'POST' });
+    await reload(); toast('Booking cancelled');
+  },
+  rebook: el => {
+    const b = findBooking(el.dataset.id);
+    st.cart[b.salonId] = b.serviceIds.filter(svcById);
+    const br = barberById(b.barberId);
+    st.book = { salonId: b.salonId, barberId: br?.active && offersAll(br, st.cart[b.salonId]) ? b.barberId : 'any', date: null, start: null };
+    go('#/c/book/' + b.salonId);
+  },
+  rateSheet: el => openSheet(rateSheet(findBooking(el.dataset.id))),
+  star: el => {
+    st.star = +el.dataset.n;
+    document.querySelectorAll('.star-pick button').forEach((b, i) => b.classList.toggle('on', i < st.star));
+    $('#starLabel').textContent = ['', 'Poor 😞', 'Okay 😐', 'Good 🙂', 'Great 😄', 'Excellent 🤩'][st.star];
+  },
+  tag: el => {
+    el.classList.toggle('on');
+    const ta = el.closest('form').comment;
+    const tags = [...el.parentElement.querySelectorAll('.chip.on')].map(x => x.dataset.t);
+    const free = ta.value.split('\n').filter(l => !l.startsWith('👍 ')).join('\n').trim();
+    ta.value = (tags.length ? '👍 ' + tags.join(', ') + (free ? '\n' : '') : '') + free;
+  },
+  customerLogout: async () => { if (!confirm('Sign out of TrimSlot?')) return; await logout(); render(); toast('Signed out'); },
+
+  /* business */
+  demoLogin: async el => {
+    let phone = el.dataset.phone;
+    if (el.dataset.barber) {
+      phone = '9811111111';
+      // demo: make sure Ravi (first barber of the demo salon) has this number – done through the demo owner
+      const r0 = await api('/auth/otp', { method: 'POST', body: { phone: cfg.demoPhone } });
+      const o = await api('/auth/verify', { method: 'POST', body: { phone: cfg.demoPhone, code: r0.devCode } });
+      setToken(o.token);
+      const team = (await api('/staff/team')).barbers;
+      if (!team.some(b => b.phone === phone)) await api(`/owner/barbers/${team[0].id}`, { method: 'PUT', body: { phone } });
+      await api('/auth/logout', { method: 'POST' }); setToken(null);
+    }
+    const r = await api('/auth/otp', { method: 'POST', body: { phone } });
+    const v = await api('/auth/verify', { method: 'POST', body: { phone, code: r.devCode } });
+    await afterLogin(v); await loadPublic();
+    go('#/o/dashboard'); render();
+    toast(isBarber() ? `Signed in as ${ui.user.name} (barber)` : `Signed in as owner of ${staffSalon()?.name}`);
+  },
+  ownerLogout: async () => { await logout(); go('#/o/login'); },
+  salonLocate: el => {
+    if (!navigator.geolocation) return toast('Location not supported');
+    toast('Getting location…');
+    navigator.geolocation.getCurrentPosition(p => {
+      const f = el.closest('form'); f.lat.value = p.coords.latitude; f.lng.value = p.coords.longitude;
+      $('#locTxt').textContent = `Pinned (${p.coords.latitude.toFixed(4)}, ${p.coords.longitude.toFixed(4)})`; toast('📍 Location pinned');
+    }, () => toast('Couldn’t get location. We’ll use your city.'), { enableHighAccuracy: true, timeout: 10000 });
+  },
+  toggleAccepting: async () => {
+    const s = staffSalon();
+    await api('/owner/salon/accepting', { method: 'POST', body: { accepting: s.accepting === false } });
+    await reload(); toast(staffSalon().accepting ? 'Online bookings ON' : 'Online bookings paused');
+  },
+  oDate: el => { st.oDate = el.dataset.d; render(); },
+  oBarber: el => { st.oBarber = el.dataset.id; render(); },
+  salesDays: el => { st.salesDays = +el.dataset.d; render(); },
+  startBk: async el => {
+    await api(`/staff/bookings/${el.dataset.id}/start`, { method: 'POST' });
+    await reload(); toast('✂️ Service started');
+  },
+  finishBk: async el => {
+    const b = findBooking(el.dataset.id);
+    await api(`/staff/bookings/${b.id}/finish`, { method: 'POST' });
+    await reload(); toast(`✅ Done · ${inr(b.total)} added to sales`);
+  },
+  oStatus: async el => {
+    const b = findBooking(el.dataset.id);
+    if (!confirm(`Mark ${b.customerName} as no-show?`)) return;
+    await api(`/staff/bookings/${b.id}/status`, { method: 'POST', body: { status: 'noshow' } });
+    await reload(); toast('Marked as no-show');
+  },
+  cancelStaff: el => {
+    const b = findBooking(el.dataset.id);
+    openSheet(`<h2>Cancel appointment?</h2><p class="sub">${esc(b.customerName)} · ${dateLabel(b.date)}, ${timeLabel(b.start)}</p>
+      <form data-form="cancelStaff" data-id="${b.id}">
+        <div class="quick-tags">${['Barber unavailable', 'Salon closing early', 'Emergency', 'Customer asked'].map(t => `<button type="button" class="chip" data-act="reasonTag" data-t="${t}">${t}</button>`).join('')}</div>
+        <div class="field"><input class="input" name="reason" maxlength="120" placeholder="Reason (shown to the customer)"/></div>
+        <p class="hint" style="margin:-6px 0 14px">${b.source === 'online' ? 'The customer gets a notification in the app.' : b.customerPhone ? 'The customer will get an SMS once SMS is set up.' : ''}</p>
+        <button class="btn danger block" type="submit">Cancel appointment</button>
+      </form>`);
+  },
+  reasonTag: el => { el.closest('form').reason.value = el.dataset.t; },
+  walkinSheet: () => {
+    Object.assign(wk, { name: '', phone: '', serviceIds: [], barberId: isBarber() ? ui.barberId : (st.oBarber !== 'all' ? st.oBarber : null), date: todayKey(), start: null });
+    openSheet(`<h2>Walk-in / phone booking</h2><p class="sub">Add a customer who came in or called. It blocks the barber's time so online customers can't book it.</p><div id="walkinBox">${walkinHTML()}</div>`);
+  },
+  wkSvc: el => {
+    const i = wk.serviceIds.indexOf(el.dataset.id); if (i >= 0) wk.serviceIds.splice(i, 1); else wk.serviceIds.push(el.dataset.id);
+    rerenderWalkin();
+  },
+  oTab: el => { st.oTab = el.dataset.t; render(); },
+  barberForm: el => { st.pendingPhoto = undefined; openSheet(barberFormSheet(el?.dataset?.id ? db.team.find(b => b.id === el.dataset.id) : null)); },
+  serviceForm: el => openSheet(serviceFormSheet(el?.dataset?.id ? svcById(el.dataset.id) : null)),
+  toggleAllChecks: el => {
+    const boxes = [...el.closest('.field').querySelectorAll('input[type=checkbox]')];
+    const all = boxes.every(b => b.checked); boxes.forEach(b => { b.checked = !all; });
+  },
+  removePhoto: el => { st.pendingPhoto = null; const f = el.closest('form'); $('#photoBox').innerHTML = photoPicker(db.team.find(b => b.id === f.dataset.id)); },
+  removeSelfPhoto: async () => { await api(`/staff/barbers/${ui.barberId}/photo`, { method: 'PUT', body: { image: null } }); await reload(); toast('Photo removed'); },
+  toggleBarber: async el => {
+    const b = db.team.find(x => x.id === el.dataset.id);
+    await api(`/owner/barbers/${b.id}`, { method: 'PUT', body: { active: !b.active } });
+    await reload(); toast(!b.active ? `${b.name} is available for booking` : `${b.name} hidden from booking`);
+  },
+  deleteBarber: async el => {
+    const b = db.team.find(x => x.id === el.dataset.id);
+    if (!confirm(`Remove ${b.name}? If they have upcoming bookings they will be hidden instead.`)) return;
+    const r = await api(`/owner/barbers/${b.id}`, { method: 'DELETE' });
+    closeSheet(); await reload();
+    toast(r.deactivated ? `${b.name} has ${r.upcoming} upcoming booking(s) – hidden instead of removed` : 'Barber removed');
+  },
+  deleteService: async el => {
+    const v = svcById(el.dataset.id);
+    if (!confirm(`Delete "${v.name}"?`)) return;
+    await api(`/owner/services/${v.id}`, { method: 'DELETE' });
+    Object.values(st.cart).forEach(c => { const i = c.indexOf(v.id); if (i >= 0) c.splice(i, 1); });
+    closeSheet(); await reload(); toast('Service deleted');
+  },
+};
+
+/* change handlers (selects, file inputs) */
+const C = {
+  pickPhoto: async el => {
+    st.pendingPhoto = await resizeImage(el.files[0]);
+    const f = el.closest('form'); $('#photoBox').innerHTML = photoPicker(db.team.find(b => b.id === f.dataset.id) || { name: f.name.value || '?' });
+  },
+  selfPhoto: async el => {
+    const img = await resizeImage(el.files[0]);
+    await api(`/staff/barbers/${ui.barberId}/photo`, { method: 'PUT', body: { image: img } });
+    await reload(); toast('📸 Photo updated');
+  },
+  wkBarber: el => { wk.barberId = el.value; wk.start = null; rerenderWalkin(); },
+  wkDate: el => { wk.date = el.value; wk.start = null; rerenderWalkin(); },
+  wkStart: el => { wk.start = el.value; },
+};
+
+/* =========================================================
+   Forms
+   ========================================================= */
+const F = {
+  otpRequest: async (f, fd) => {
+    const phone = cleanPhone(fd.get('phone')); const name = String(fd.get('name') ?? '').trim();
+    if (auth.askName && name.length < 2) return toast('Please enter your name');
+    if (!validPhone(phone)) return toast('Enter a valid 10-digit mobile number');
+    auth.phone = phone; auth.name = name;
+    const r = await api('/auth/otp', { method: 'POST', body: { phone } });
+    auth.devCode = r.devCode || null; auth.step = 'code'; rerenderAuth(); toast('OTP sent to +91 ' + phone);
+  },
+  otpVerify: async (f, fd) => {
+    const code = String(fd.get('code') || '').replace(/\D/g, '');
+    if (code.length !== 6) return toast('Enter the 6-digit OTP');
+    const r = await api('/auth/verify', { method: 'POST', body: { phone: auth.phone, code, name: auth.name } });
+    const after = auth.after;
+    await afterLogin(r);
+    auth.step = 'phone'; auth.devCode = null;
+    if (after) await after(); else { closeSheet(); render(); }
+  },
+  confirm: async (f, fd) => {
+    const name = String(fd.get('name')).trim();
+    if (name.length < 2) return toast('Please enter your name');
+    await createBooking(name);
+  },
+  rate: async f => {
+    if (!st.star) return toast('Please tap a star rating');
+    await api(`/bookings/${f.dataset.id}/rate`, { method: 'POST', body: { stars: st.star, comment: f.comment.value.trim() } });
+    closeSheet(); await reload(); toast('Thanks for your rating! ⭐');
+  },
+  customerProfile: async (f, fd) => {
+    const r = await api('/me', { method: 'PATCH', body: { name: String(fd.get('name')).trim() } });
+    ui.user = r.user; saveUI(); render(); toast('Profile saved');
+  },
+  salon: async (f, fd) => {
+    const body = {
+      name: fd.get('name'), type: fd.get('type'), city: fd.get('city'), area: fd.get('area'), address: fd.get('address'),
+      lat: fd.get('lat'), lng: fd.get('lng'), phone: cleanPhone(fd.get('phone')), open: fd.get('open'), close: fd.get('close'),
+      closedDays: fd.getAll('closed').map(Number), about: fd.get('about'),
+    };
+    if (isOwner()) { await api('/owner/salon', { method: 'PUT', body }); await reload(); toast('Salon details saved'); }
+    else {
+      await api('/owner/salon', { method: 'POST', body });
+      setSession({ user: ui.user, ...(await api('/me')) });
+      await refreshAll(); st.oTab = 'barbers'; toast('🎉 Salon created! Now add your barbers'); go('#/o/manage');
+    }
+  },
+  barber: async (f, fd) => {
+    const id = f.dataset.id;
+    const phone = cleanPhone(fd.get('phone'));
+    if (phone && !validPhone(phone)) return toast('Enter a valid 10-digit mobile number for the barber');
+    const body = { name: fd.get('name'), specialty: fd.get('specialty'), exp: fd.get('exp') === '' ? null : Number(fd.get('exp')), phone, serviceIds: fd.getAll('serviceIds') };
+    const r = await api(id ? `/owner/barbers/${id}` : '/owner/barbers', { method: id ? 'PUT' : 'POST', body });
+    if (st.pendingPhoto !== undefined) await api(`/staff/barbers/${r.barber.id}/photo`, { method: 'PUT', body: { image: st.pendingPhoto } });
+    st.pendingPhoto = undefined;
+    closeSheet(); await reload(); toast(id ? 'Barber updated' : `${String(body.name).trim()} added`);
+  },
+  service: async (f, fd) => {
+    const id = f.dataset.id;
+    const body = { name: fd.get('name'), category: fd.get('category'), price: Math.round(Number(fd.get('price'))), duration: Number(fd.get('duration')), barberIds: fd.getAll('barberIds') };
+    if (!body.barberIds.length && !confirm('No barber is selected, so customers can’t book this service. Save anyway?')) return;
+    await api(id ? `/owner/services/${id}` : '/owner/services', { method: id ? 'PUT' : 'POST', body });
+    closeSheet(); await reload(); toast(id ? 'Service updated' : 'Service added');
+  },
+  cancelStaff: async (f, fd) => {
+    await api(`/staff/bookings/${f.dataset.id}/status`, { method: 'POST', body: { status: 'cancelled', reason: String(fd.get('reason') || '').trim() } });
+    closeSheet(); await reload(); toast('Appointment cancelled');
+  },
+  walkin: async () => {
+    const name = wk.name.trim(); const phone = cleanPhone(wk.phone);
+    if (name.length < 2) return toast('Please enter the customer’s name');
+    if (phone && !validPhone(phone)) return toast('Mobile number looks wrong (or leave it empty)');
+    const now = wk.start === 'now';
+    const start = now ? Math.ceil(nowMin() / 5) * 5 : Number(wk.start);
+    await api('/staff/bookings', { method: 'POST', body: { customerName: name, customerPhone: phone, serviceIds: wk.serviceIds, barberId: wk.barberId, date: wk.date, start, startNow: now } });
+    closeSheet(); st.oDate = wk.date; await reload(); toast(now ? '✂️ Walk-in added and started' : 'Walk-in booked');
+  },
+};
+
+/* =========================================================
+   Event delegation
+   ========================================================= */
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const fn = A[el.dataset.act]; if (!fn) return;
+  e.preventDefault();
+  if (el.dataset.modeSwitch) { ui.mode = el.dataset.modeSwitch; saveUI(); }
+  if (el.dataset.busy) return;
+  const r = fn(el, e);
+  if (r && r.then) { el.dataset.busy = '1'; r.catch(err => toast(err.message)).finally(() => { delete el.dataset.busy; }); }
+});
+document.addEventListener('submit', async e => {
+  const f = e.target.closest('form[data-form]'); if (!f) return;
+  e.preventDefault();
+  if (f.dataset.busy) return;
+  f.dataset.busy = '1';
+  const btn = f.querySelector('[type=submit]'); if (btn) btn.disabled = true;
+  try { await F[f.dataset.form](f, new FormData(f)); }
+  catch (err) { toast(err.message); }
+  finally { delete f.dataset.busy; if (btn && btn.isConnected) btn.disabled = false; }
+});
+document.addEventListener('change', e => {
+  const el = e.target.closest('[data-change]'); if (!el || !C[el.dataset.change]) return;
+  Promise.resolve(C[el.dataset.change](el, e)).catch(err => toast(err.message));
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.input === 'search') { st.search = t.value; const l = $('#salonList'); if (l) l.innerHTML = salonListHTML(); }
+  if (t.name === 'phone') t.value = t.value.replace(/\D/g, '').slice(0, 10);
+  if (t.dataset.wk) wk[t.dataset.wk] = t.value;
+  if (t.name === 'code') { t.value = t.value.replace(/\D/g, '').slice(0, 6); if (t.value.length === 6) t.form.requestSubmit(); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+// keep slots, delays, the queue and notifications live
+setInterval(async () => {
+  if (document.hidden) return;
+  try {
+    const busyUI = $('#sheetRoot').innerHTML || document.activeElement?.tagName === 'INPUT';
+    const live = /^#\/(c\/(explore|bookings|book\/)|o\/(dashboard|sales))/.test(location.hash);
+    if (live && !busyUI) { await refreshAll(true); if (!$('#sheetRoot').innerHTML) render(); }
+    else if (token) await loadNotifications(true);
+  } catch (e) { /* offline – try again later */ }
+}, 30000);
+
+async function boot() {
+  $('#app').innerHTML = `<div class="splash"><span class="logo">${ic('scissors')}</span><div class="spinner"></div></div>`;
+  try {
+    const [c] = await Promise.all([api('/config'), loadPublic(), initSW()]);
+    cfg = c;
+    if (token) {
+      try { setSession(await api('/me')); } catch (e) { if (e.status !== 401) throw e; }
+    } else clearUser();
+    await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush()]);
+    render();
+  } catch (e) {
+    $('#app').innerHTML = `<div class="screen"><div class="empty"><div class="e">📡</div><h3>Can't reach TrimSlot</h3><p>${esc(e.message)}</p><button class="btn mt16" onclick="boot()">Try again</button></div></div>`;
+  }
+}
+boot();
