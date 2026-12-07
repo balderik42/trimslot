@@ -504,3 +504,8 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .admin-stats td { padding: 7px 0; border-top: 1px solid var(--line); }
 .admin-stats td + td { text-align: right; font-weight: 800; width: 72px; }
 a.menu-item { color: inherit; text-decoration: none; }
+
+/* risky online booking (customer missed or cancelled before) */
+.noshow-tag.soft { color: #9A5B00; background: #FFF1DB; }
+.risk-box { background: #FFF4E5; border: 1px solid #F5C36B; color: #6B4300; border-radius: 12px; padding: 9px 12px; font-size: 13px; line-height: 1.45; margin: 8px 0 4px; }
+.note.risk { border-left-color: var(--warn); }

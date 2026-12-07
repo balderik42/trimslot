@@ -849,6 +849,7 @@ function viewStaffDashboard() {
   <button class="fab wide" data-act="walkinSheet" aria-label="Add walk-in">${ic('plus')} Walk-in</button>
   ${tabbar('owner', 'dashboard')}`;
 }
+const riskText = b => [b.customerNoShows && `missed ${b.customerNoShows} appointment${b.customerNoShows > 1 ? 's' : ''}`, b.customerCancels && `cancelled ${b.customerCancels} booking${b.customerCancels > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
 function staffBookingRow(b) {
   const running = isRunning(b);
   const status = running ? 'running' : b.status;
@@ -857,9 +858,10 @@ function staffBookingRow(b) {
   return `<div class="o-bk ${b.status === 'cancelled' || b.status === 'noshow' ? 'dim' : ''} ${running ? 'live' : ''}">
     <div class="t"><b>${shortTime(b.start)}</b><small>${durLabel(b.duration)}</small></div>
     <div class="grow" style="min-width:0">
-      <div class="row between"><h4 class="ellipsis">${esc(b.customerName)}${b.customerNoShows ? ` <span class="noshow-tag" title="Missed appointments in the last 90 days">${b.customerNoShows} no-show${b.customerNoShows > 1 ? 's' : ''}</span>` : ''}</h4><span class="status ${status}">${statusLabel(status)}</span></div>
+      <div class="row between"><h4 class="ellipsis">${esc(b.customerName)}${b.customerNoShows ? ` <span class="noshow-tag" title="Missed appointments in the last 90 days">${b.customerNoShows} no-show${b.customerNoShows > 1 ? 's' : ''}</span>` : ''}${b.customerCancels ? ` <span class="noshow-tag soft" title="Bookings this customer cancelled in the last 90 days">${b.customerCancels} cancelled</span>` : ''}</h4><span class="status ${status}">${statusLabel(status)}</span></div>
       <p>${svcNames(b)}</p>
       <p>${isOwner() ? `✂️ ${esc(b.barberName)} · ` : ''}<b style="color:var(--ink)">${inr(b.total)}</b>${b.source === 'walkin' ? ' · <span class="src">Walk-in</span>' : ''}</p>
+      ${b.risky && b.status === 'confirmed' && !running ? `<div class="risk-box">⚠️ <b>Risky booking.</b> In the last 90 days this customer ${riskText(b)}. You can keep it or reject it.</div>` : ''}
       ${b.status === 'confirmed' && b.remindedAt ? `<p class="xs ok-text">${ic('check', 'xs')} Reminder sent</p>` : ''}
       ${b.status === 'confirmed' && !running && today && b.delayMin >= 5 ? `<p class="late">⏱ ~${b.delayMin} min behind · customer ${b.delayMin >= 10 ? 'notified' : 'not yet notified'}</p>` : ''}
       ${b.status === 'confirmed' ? `<div class="acts">
@@ -867,7 +869,7 @@ function staffBookingRow(b) {
           : firstWaiting ? `<button class="btn" data-act="startBk" data-id="${b.id}">${ic('play', 'xs')} Start</button>` : ''}
         ${b.customerPhone ? `<a class="btn ghost" href="tel:+91${esc(b.customerPhone)}">${ic('phone', 'xs')} Call</a>` : ''}
         ${!running && b.date <= todayKey() ? `<button class="btn outline" data-act="oStatus" data-id="${b.id}" data-s="noshow">No-show</button>` : ''}
-        ${!running ? `<button class="btn danger" data-act="cancelStaff" data-id="${b.id}">Cancel</button>` : ''}
+        ${!running ? (b.risky && !b.startedAt && !isPast(b) ? `<button class="btn danger" data-act="cancelStaff" data-id="${b.id}" data-reject="1">Reject</button>` : `<button class="btn danger" data-act="cancelStaff" data-id="${b.id}">Cancel</button>`) : ''}
       </div>` : ''}
     </div>
   </div>`;
@@ -1324,12 +1326,15 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   },
   cancelStaff: el => {
     const b = findBooking(el.dataset.id);
-    openSheet(`<h2>Cancel appointment?</h2><p class="sub">${esc(b.customerName)} · ${dateLabel(b.date)}, ${timeLabel(b.start)}</p>
-      <form data-form="cancelStaff" data-id="${b.id}">
-        <div class="quick-tags">${['Barber unavailable', 'Salon closing early', 'Emergency', 'Customer asked'].map(t => `<button type="button" class="chip" data-act="reasonTag" data-t="${t}">${t}</button>`).join('')}</div>
-        <div class="field"><input class="input" name="reason" maxlength="120" placeholder="Reason (shown to the customer)"/></div>
+    const reject = el.dataset.reject === '1';
+    const tags = reject ? ['Please call the salon to book', 'Fully booked', 'Barber unavailable'] : ['Barber unavailable', 'Salon closing early', 'Emergency', 'Customer asked'];
+    openSheet(`<h2>${reject ? 'Reject this booking?' : 'Cancel appointment?'}</h2><p class="sub">${esc(b.customerName)} · ${dateLabel(b.date)}, ${timeLabel(b.start)}</p>
+      ${reject ? `<div class="risk-box" style="margin-bottom:14px">In the last 90 days this customer ${riskText(b)}. The slot becomes free for others.</div>` : ''}
+      <form data-form="cancelStaff" data-id="${b.id}" data-reject="${reject ? 1 : ''}">
+        <div class="quick-tags">${tags.map(t => `<button type="button" class="chip" data-act="reasonTag" data-t="${t}">${t}</button>`).join('')}</div>
+        <div class="field"><input class="input" name="reason" maxlength="120" placeholder="Reason (shown to the customer)" value="${reject ? 'Please call the salon to book' : ''}"/></div>
         <p class="hint" style="margin:-6px 0 14px">${b.source === 'online' ? 'The customer gets a notification in the app.' : b.customerPhone ? 'The customer will get an SMS once SMS is set up.' : ''}</p>
-        <button class="btn danger block" type="submit">Cancel appointment</button>
+        <button class="btn danger block" type="submit">${reject ? 'Reject booking' : 'Cancel appointment'}</button>
       </form>`);
   },
   reasonTag: el => { el.closest('form').reason.value = el.dataset.t; },
@@ -1453,8 +1458,8 @@ const F = {
     closeSheet(); await reload(); toast(id ? 'Service updated' : 'Service added');
   },
   cancelStaff: async (f, fd) => {
-    await api(`/staff/bookings/${f.dataset.id}/status`, { method: 'POST', body: { status: 'cancelled', reason: String(fd.get('reason') || '').trim() } });
-    closeSheet(); await reload(); toast('Appointment cancelled');
+    await api(`/staff/bookings/${f.dataset.id}/status`, { method: 'POST', body: { status: 'cancelled', reason: String(fd.get('reason') || '').trim(), rejected: !!f.dataset.reject } });
+    closeSheet(); await reload(); toast(f.dataset.reject ? 'Booking rejected – the customer has been told' : 'Appointment cancelled');
   },
   walkin: async () => {
     const name = wk.name.trim(); const phone = cleanPhone(wk.phone);
