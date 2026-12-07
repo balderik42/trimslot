@@ -1,0 +1,21 @@
+# /etc/systemd/system/trimslot.service
+[Unit]
+Description=TrimSlot salon booking app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=trimslot
+WorkingDirectory=/opt/trimslot
+EnvironmentFile=/etc/trimslot.env
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=3
+# hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/trimslot
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

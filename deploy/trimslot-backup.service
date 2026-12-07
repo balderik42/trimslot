@@ -1,0 +1,10 @@
+# /etc/systemd/system/trimslot-backup.service – run by trimslot-backup.timer
+[Unit]
+Description=TrimSlot daily database backup
+
+[Service]
+Type=oneshot
+User=trimslot
+WorkingDirectory=/opt/trimslot
+EnvironmentFile=/etc/trimslot.env
+ExecStart=/usr/bin/node scripts/backup.js

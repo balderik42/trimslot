@@ -158,6 +158,11 @@ function alertsPrompt(label) {
   if (s === 'blocked') return '<p class="xs muted mt12" style="text-align:center">Alerts are blocked for TrimSlot in your browser settings.</p>';
   return '';
 }
+function legalMenuItems() {
+  return `<a class="menu-item" href="/privacy" target="_blank" rel="noopener"><span class="mi">🔒</span><span class="grow">Privacy Policy</span>${ic('right', 'sm')}</a>
+      <a class="menu-item" href="/terms" target="_blank" rel="noopener"><span class="mi">📄</span><span class="grow">Terms of Use</span>${ic('right', 'sm')}</a>`;
+}
+const deleteAccountLink = () => `<button class="link mt16" style="display:block;margin:16px auto 0;color:var(--danger)" data-act="deleteAccount">Delete my account</button>`;
 function alertsMenuItem() {
   const st = alertsStatus();
   if (st === 'unsupported') return '';
@@ -201,6 +206,11 @@ async function loadStaff() {
   if (!token || !ui.role) { db.staffBookings = []; db.team = []; return; }
   const [b, t] = await Promise.all([api('/staff/bookings'), api('/staff/team')]);
   db.staffBookings = b.bookings; db.team = t.barbers;
+  // a salon waiting for approval isn't in the public list – keep the owner's / barber's own copy in the cache
+  const upsert = (list, items) => items.forEach(x => { const i = list.findIndex(y => y.id === x.id); if (i >= 0) list[i] = x; else list.push(x); });
+  if (t.salon) upsert(db.salons, [t.salon]);
+  if (t.services) upsert(db.services, t.services);
+  upsert(db.barbers, t.barbers.map(({ phone, ...b }) => b));
 }
 const seenNotes = new Set();
 async function loadNotifications(alert) {
@@ -219,11 +229,11 @@ async function loadNotifications(alert) {
 async function refreshAll(alert) { await loadPublic(); await Promise.all([loadMine(), loadStaff(), loadNotifications(alert)]); }
 function setSession(r) {
   if (r.token) setToken(r.token);
-  ui.user = r.user; ui.role = r.role || null; ui.roleSalonId = r.salonId || null; ui.barberId = r.barberId || null; saveUI();
+  ui.user = r.user; ui.role = r.role || null; ui.roleSalonId = r.salonId || null; ui.barberId = r.barberId || null; ui.isAdmin = !!r.isAdmin; saveUI();
 }
-function clearUser() { ui.user = null; ui.role = null; ui.roleSalonId = null; ui.barberId = null; saveUI(); db.mine = []; db.staffBookings = []; db.team = []; db.notifications = []; }
+function clearUser() { ui.user = null; ui.role = null; ui.isAdmin = false; ui.roleSalonId = null; ui.barberId = null; saveUI(); db.mine = []; db.staffBookings = []; db.team = []; db.notifications = []; }
 
-let ui = Object.assign({ mode: null, loc: null, user: null, role: null, roleSalonId: null, barberId: null, askedLoc: false }, (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (e) { return {}; } })());
+let ui = Object.assign({ mode: null, loc: null, user: null, role: null, roleSalonId: null, barberId: null, isAdmin: false, askedLoc: false }, (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (e) { return {}; } })());
 const saveUI = () => localStorage.setItem(UI_KEY, JSON.stringify(ui));
 
 /* ephemeral state */
@@ -556,6 +566,7 @@ function authHTML() {
     ${auth.askName ? `<div class="field"><label>Your name</label><input class="input" name="name" required maxlength="40" placeholder="e.g. Rahul Sharma" value="${esc(auth.name)}" autocomplete="name" /></div>` : ''}
     <div class="field"><label>Mobile number</label><div class="phone-wrap"><span>+91</span><input name="phone" required inputmode="numeric" maxlength="10" placeholder="10-digit mobile" value="${esc(auth.phone)}" autocomplete="tel-national" /></div><div class="hint">We'll send a one-time code (OTP) to verify your number.</div></div>
     <button class="btn block mt8" type="submit">${auth.cta}</button>
+    <p class="hint center mt12">By continuing you agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
   </form>`;
   return `<form data-form="otpVerify">
     <p class="small" style="color:var(--ink-2);margin-bottom:10px">Enter the 6-digit code sent to <b>+91 ${esc(auth.phone)}</b> · <button type="button" class="link" data-act="authEdit">Change</button></p>
@@ -651,7 +662,8 @@ function bookingCard(b) {
   const running = isRunning(b);
   const past = (isPast(b) && !running) || b.status !== 'confirmed';
   const status = running ? 'running' : b.status === 'confirmed' && isPast(b) ? 'completed' : b.status;
-  const canRate = past && b.status !== 'cancelled' && b.status !== 'noshow' && !b.rated;
+  const endedAgo = b.date < todayKey() ? Infinity : b.date === todayKey() ? nowMin() - (b.start + b.duration) : -Infinity;
+  const canRate = !b.rated && (b.status === 'completed' || (b.status === 'confirmed' && !b.startedAt && endedAgo >= 30));   // same rule as the server
   return `<div class="bk">
     <div class="bk-top">
       <div class="bk-date"><small>${MONTHS[d.getMonth()]}</small><b>${d.getDate()}</b></div>
@@ -723,10 +735,13 @@ function viewCustomerProfile() {
     <div class="card" style="padding:4px 16px">
       ${u ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>` : ''}
       ${u ? alertsMenuItem() : ''}
+      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">TrimSlot admin</span>${ic('right', 'sm')}</button>` : ''}
       <button class="menu-item" data-act="openLocation"><span class="mi">${ic('pin', 'sm')}</span><span class="grow">Location: ${esc(ui.loc?.label || 'Not set')}</span>${ic('right', 'sm')}</button>
       <button class="menu-item" data-act="setMode" data-mode="owner"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Salon owner / barber login</span>${ic('right', 'sm')}</button>
+      ${legalMenuItems()}
       ${u ? `<button class="menu-item red" data-act="customerLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button>` : ''}
     </div>
+    ${u ? deleteAccountLink() : ''}
   </div>${tabbar('customer', 'profile')}`;
 }
 
@@ -753,7 +768,7 @@ function viewOwnerLogin() {
 }
 
 function salonForm(s) {
-  const v = s || { type: 'men', city: ui.loc?.label && CITIES[ui.loc.label] ? ui.loc.label : 'Bengaluru', open: '09:00', close: '21:00', closedDays: [] };
+  const v = s || { type: 'men', city: ui.loc?.label && CITIES[ui.loc.label] ? ui.loc.label : DEFAULT_CITY, open: '09:00', close: '21:00', closedDays: [] };
   return `<form data-form="salon">
     <div class="field"><label>Salon name</label><input class="input" name="name" required maxlength="50" value="${esc(v.name || '')}" placeholder="e.g. Royal Cuts"/></div>
     <div class="grid2">
@@ -806,6 +821,7 @@ function viewStaffDashboard() {
       ${me ? `<button class="icon-btn bell" data-act="openNotes" aria-label="Notifications">${ic('bell')}${unreadCount() ? `<span class="dot-badge">${unreadCount()}</span>` : ''}</button>` : ''}
       ${isOwner() ? `<button class="row small bold" data-act="toggleAccepting" title="Accept online bookings"><span class="switch ${s.accepting !== false ? 'on' : ''}"></span></button>` : ''}
     </div>
+    ${s.approved === false ? `<div class="banner">${ic('clock')}<span class="grow"><b>Waiting for approval.</b> TrimSlot checks every new salon before customers can see it. Add your barbers and services meanwhile.</span></div>` : ''}
     ${isOwner() && s.accepting === false ? `<div class="banner" style="background:var(--danger-soft);color:var(--danger)">Online bookings are paused. Customers can't see your salon.</div>` : ''}
     ${me && ['off', 'ios-install'].includes(alertsStatus()) ? `<div class="banner">${ic('bell')}<span class="grow">Get a phone alert for every new booking, even when the app is closed.</span><button class="btn sm" data-act="${alertsStatus() === 'off' ? 'enableAlerts' : 'iosHelp'}">Turn on</button></div>` : ''}
     ${noSetup ? `<div class="banner">${ic('zap')}<span class="grow">Add at least one barber and one service so customers can book.</span><button class="btn sm" data-act="go" data-href="#/o/manage">Add</button></div>` : ''}
@@ -841,15 +857,16 @@ function staffBookingRow(b) {
   return `<div class="o-bk ${b.status === 'cancelled' || b.status === 'noshow' ? 'dim' : ''} ${running ? 'live' : ''}">
     <div class="t"><b>${shortTime(b.start)}</b><small>${durLabel(b.duration)}</small></div>
     <div class="grow" style="min-width:0">
-      <div class="row between"><h4 class="ellipsis">${esc(b.customerName)}</h4><span class="status ${status}">${statusLabel(status)}</span></div>
+      <div class="row between"><h4 class="ellipsis">${esc(b.customerName)}${b.customerNoShows ? ` <span class="noshow-tag" title="Missed appointments in the last 90 days">${b.customerNoShows} no-show${b.customerNoShows > 1 ? 's' : ''}</span>` : ''}</h4><span class="status ${status}">${statusLabel(status)}</span></div>
       <p>${svcNames(b)}</p>
       <p>${isOwner() ? `✂️ ${esc(b.barberName)} · ` : ''}<b style="color:var(--ink)">${inr(b.total)}</b>${b.source === 'walkin' ? ' · <span class="src">Walk-in</span>' : ''}</p>
+      ${b.status === 'confirmed' && b.remindedAt ? `<p class="xs ok-text">${ic('check', 'xs')} Reminder sent</p>` : ''}
       ${b.status === 'confirmed' && !running && today && b.delayMin >= 5 ? `<p class="late">⏱ ~${b.delayMin} min behind · customer ${b.delayMin >= 10 ? 'notified' : 'not yet notified'}</p>` : ''}
       ${b.status === 'confirmed' ? `<div class="acts">
         ${running ? `<button class="btn" data-act="finishBk" data-id="${b.id}">${ic('check', 'xs')} Finish</button>`
           : firstWaiting ? `<button class="btn" data-act="startBk" data-id="${b.id}">${ic('play', 'xs')} Start</button>` : ''}
         ${b.customerPhone ? `<a class="btn ghost" href="tel:+91${esc(b.customerPhone)}">${ic('phone', 'xs')} Call</a>` : ''}
-        ${!running && today ? `<button class="btn outline" data-act="oStatus" data-id="${b.id}" data-s="noshow">No-show</button>` : ''}
+        ${!running && b.date <= todayKey() ? `<button class="btn outline" data-act="oStatus" data-id="${b.id}" data-s="noshow">No-show</button>` : ''}
         ${!running ? `<button class="btn danger" data-act="cancelStaff" data-id="${b.id}">Cancel</button>` : ''}
       </div>` : ''}
     </div>
@@ -899,6 +916,45 @@ function walkinHTML() {
 const rerenderWalkin = () => { const b = $('#walkinBox'); if (b) b.innerHTML = walkinHTML(); };
 
 /* ---- sales ---- */
+/* ---- TrimSlot admin: approve salons, weekly numbers ---- */
+const adminData = { salons: [], stats: [], live: 0, at: 0, loading: false };
+async function loadAdmin() {
+  adminData.loading = true;
+  try { Object.assign(adminData, await api('/admin/overview'), { at: Date.now() }); }
+  catch (e) { toast(e.message); }
+  finally { adminData.loading = false; }
+  if (location.hash.startsWith('#/admin')) render();
+}
+function viewAdmin() {
+  const [w, m] = adminData.stats;
+  const pending = adminData.salons.filter(s => !s.approved);
+  const row = (label, k, fmt = v => v) => `<tr><td>${label}</td><td>${w ? fmt(w[k]) : '–'}</td><td>${m ? fmt(m[k]) : '–'}</td></tr>`;
+  const card = s => `<div class="card">
+    <div class="row between"><div style="min-width:0"><h3 class="ellipsis" style="font-size:16px;font-weight:800">${esc(s.name)}</h3>
+      <p class="small muted">${esc(s.area)}, ${esc(s.city)} · ${esc(s.type)}</p>
+      <p class="xs muted mt8">Owner: ${esc(s.ownerName || '–')} · +91 ${esc(s.ownerPhone)} · ${s.barbers} barber${s.barbers === 1 ? '' : 's'} · ${s.services} services · ${s.bookings30} bookings (30 days)</p></div>
+      <span class="status ${s.approved ? 'completed' : 'confirmed'}">${s.approved ? 'Live' : 'Waiting'}</span></div>
+    <div class="acts mt12">${s.approved
+      ? `<button class="btn danger" data-act="adminApprove" data-id="${s.id}" data-v="0">Hide</button>`
+      : `<button class="btn" data-act="adminApprove" data-id="${s.id}" data-v="1">${ic('check', 'xs')} Approve</button>`}
+      ${s.phone ? `<a class="btn ghost" href="tel:+91${esc(s.phone)}">${ic('phone', 'xs')} Call salon</a>` : ''}</div>
+  </div>`;
+  return `<div class="screen no-tab">
+    <div class="row between"><h1 class="page-title">TrimSlot admin</h1><button class="btn ghost sm" data-act="adminRefresh">Refresh</button></div>
+    ${adminData.at ? '' : '<div class="splash" style="min-height:120px"><div class="spinner"></div></div>'}
+    <div class="card"><table class="admin-stats"><thead><tr><th></th><th>7 days</th><th>30 days</th></tr></thead><tbody>
+      <tr><td>Salons live</td><td colspan="2">${adminData.live}</td></tr>
+      ${row('Online bookings', 'onlineBookings')}${row('Walk-ins', 'walkins')}${row('Cancellations', 'cancellations')}
+      ${row('No-shows', 'noshows')}${row('No-show rate (online)', 'noshowRate', v => v + '%')}${row('New customers', 'newCustomers')}${row('New salons', 'newSalons')}
+    </tbody></table></div>
+    <div class="section-head"><h2>Waiting for approval (${pending.length})</h2></div>
+    ${pending.length ? pending.map(card).join('') : '<p class="muted small">Nothing waiting.</p>'}
+    <div class="section-head"><h2>Live salons (${adminData.live})</h2></div>
+    ${adminData.salons.filter(s => s.approved).map(card).join('')}
+    <button class="link mt24" data-act="go" data-href="#/">Back to the app</button>
+  </div>`;
+}
+
 function viewSales() {
   const days = st.salesDays; const today = todayKey(); const from = addDays(today, -(days - 1));
   const done = db.staffBookings.filter(b => b.status === 'completed' && b.date >= from && b.date <= today);
@@ -1012,11 +1068,14 @@ function viewStaffProfile() {
     </div>
     <div class="card" style="padding:4px 16px">
       ${me ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>${alertsMenuItem()}` : ''}
+      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">TrimSlot admin</span>${ic('right', 'sm')}</button>` : ''}
       <button class="menu-item" data-act="go" data-href="#/c/salon/${s.id}" data-mode-switch="customer"><span class="mi">👀</span><span class="grow">See salon as a customer</span>${ic('right', 'sm')}</button>
       <button class="menu-item" data-act="setMode" data-mode="customer"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Switch to customer app</span>${ic('right', 'sm')}</button>
+      ${legalMenuItems()}
       <button class="menu-item red" data-act="ownerLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button>
     </div>
     ${reviews.length ? `<div class="section-head"><h2>Latest reviews</h2></div>${reviews.map(reviewHTML).join('')}` : ''}
+    ${deleteAccountLink()}
   </div>${tabbar('owner', 'profile')}`;
 }
 
@@ -1056,7 +1115,7 @@ function render() {
     html = viewLanding();
   } else if (side === 'c') {
     if (ui.mode !== 'customer') { ui.mode = 'customer'; saveUI(); }
-    if (!ui.loc) { ui.loc = { ...CITIES.Bengaluru, label: 'Bengaluru', approx: true }; saveUI(); }
+    if (!ui.loc) { ui.loc = { ...CITIES[DEFAULT_CITY], label: DEFAULT_CITY, approx: true }; saveUI(); }
     html = ({
       explore: () => viewExplore(), salon: () => viewSalon(id), book: () => viewBook(id),
       success: () => viewSuccess(id), bookings: () => viewBookings(), profile: () => viewCustomerProfile(),
@@ -1070,6 +1129,10 @@ function render() {
       if (!v) return go('#/o/dashboard');
       html = v();
     }
+  } else if (side === 'admin') {
+    if (!ui.user || !ui.isAdmin) return go('#/');
+    html = viewAdmin();
+    if (!adminData.loading && !adminData.at) loadAdmin();
   } else html = viewNotFound();
 
   $('#app').innerHTML = html;
@@ -1087,6 +1150,26 @@ async function afterLogin(r) {
    Actions (may be async – errors are shown as toasts)
    ========================================================= */
 const A = {
+  deleteAccount: async () => {
+    if (isOwner()) return alert('You own a salon on TrimSlot. Please contact TrimSlot support to close it or hand it over first, then you can delete your account.');
+    const n = myUpcoming().length;
+    if (!confirm(`Delete your TrimSlot account?
+
+${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Your name and mobile number will be removed and you'll be signed out. This can't be undone.`)) return;
+    await dropPush();
+    await api('/me', { method: 'DELETE' });
+    setToken(null); clearUser(); auth.mode = null; seenNotes.clear();
+    await refreshAll(); go('#/'); render(); toast('Your account has been deleted');
+  },
+  adminRefresh: () => { adminData.at = 0; render(); },
+  adminApprove: async el => {
+    const on = el.dataset.v === '1';
+    const s = adminData.salons.find(x => x.id === el.dataset.id);
+    if (!on && !confirm(`Hide ${s.name}? Customers won't see it until you approve it again.`)) return;
+    await api(`/admin/salons/${el.dataset.id}/approve`, { method: 'POST', body: { approved: on } });
+    toast(on ? `${s.name} is live` : `${s.name} hidden`);
+    await loadPublic(); await loadAdmin();
+  },
   go: el => go(el.dataset.href),
   back: () => { if (history.length > 1) history.back(); else go('#/'); },
   closeSheet,
