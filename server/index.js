@@ -41,7 +41,10 @@ function clientIp(req) {
 const DELAY_NOTIFY_MIN = 10;
 /* No-show protection (online bookings only; walk-ins added by staff are not limited) */
 const MAX_UPCOMING = 2;          // confirmed bookings a customer may hold at once
-const NOSHOW_DAYS = 90, NOSHOW_BLOCK = 3;   // this many no-shows in the window pauses online booking
+/* Booking risk: customers are never blocked. Instead the barber is warned when a customer has missed or cancelled
+   bookings recently (any salon, numbers only – no salon names) and can reject the booking. */
+const RISK_DAYS = 90;
+const RISK_NOSHOWS = 1, RISK_CANCELS = 3;    // at or above either → "risky" alert to the barber
 const RATE_AFTER_MIN = 30;
 /* TrimSlot admins (e.g. the founder): ADMIN_PHONES=9xxxxxxxxx,9yyyyyyyyy. New salons wait for their approval. */
 const ADMIN_PHONES = new Set(String(process.env.ADMIN_PHONES || '').split(',').map(p => U.cleanPhone(p)).filter(Boolean));
@@ -87,12 +90,15 @@ const BOOKING_SELECT = `SELECT b.*, s.name AS salon_name, EXISTS(SELECT 1 FROM r
                         FROM bookings b JOIN salons s ON s.id = b.salon_id`;
 const getSalon = id => db.prepare('SELECT * FROM salons WHERE id = ?').get(id);
 const getBooking = id => db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
-/** No-shows in the last NOSHOW_DAYS for a mobile number (counted on every salon, number only – no salon names shared). */
-function noShowCount(phone) {
-  if (!phone) return 0;
-  return db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE customer_phone = ? AND status = 'noshow' AND date >= ?`)
-    .get(phone, U.addDays(U.istNow().date, -NOSHOW_DAYS)).n;
+/** A mobile number's recent record: no-shows and bookings they cancelled themselves, last RISK_DAYS, all salons. */
+function customerRecord(phone, exceptBookingId = '') {
+  if (!phone) return { noShows: 0, cancels: 0, risky: false };
+  const r = db.prepare(`SELECT SUM(status = 'noshow') AS noShows, SUM(status = 'cancelled' AND cancelled_by = 'customer') AS cancels
+    FROM bookings WHERE customer_phone = ? AND date >= ? AND id != ?`).get(phone, U.addDays(U.istNow().date, -RISK_DAYS), exceptBookingId);
+  const noShows = r.noShows || 0, cancels = r.cancels || 0;
+  return { noShows, cancels, risky: noShows >= RISK_NOSHOWS || cancels >= RISK_CANCELS };
 }
+const recordText = r => [r.noShows && `missed ${r.noShows} appointment${r.noShows > 1 ? 's' : ''}`, r.cancels && `cancelled ${r.cancels} booking${r.cancels > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
 const isPast = b => { const n = U.istNow(); return b.date < n.date || (b.date === n.date && b.start + b.duration <= n.min); };
 
 /** Who is this user in the business app? Owner of a salon, or a barber (matched by mobile number). */
@@ -124,9 +130,13 @@ function notifyBarber(bookingId, exceptUserId, event = 'new') {
     : new Date(b.date + 'T00:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   const services = JSON.parse(b.services).map(v => v.name).join(', ');
   const when = `${day}, ${U.timeLabel(b.start)}`;
-  const [kind, title, body] = event === 'cancel'
+  let [kind, title, body] = event === 'cancel'
     ? ['cancel', 'Booking cancelled ❌', `${b.customer_name} cancelled ${services} · ${when}. That time is free again.`]
     : ['newbooking', b.source === 'walkin' ? 'Walk-in added to your queue 💈' : 'New booking 💈', `${b.customer_name} · ${services} · ${when} (${b.duration} min)`];
+  if (event === 'new' && b.source === 'online') {
+    const rec = customerRecord(b.customer_phone, b.id);
+    if (rec.risky) { kind = 'risk'; title = '⚠️ New booking – check this customer'; body += `. In the last ${RISK_DAYS} days this customer ${recordText(rec)}. Open your queue to keep or reject it.`; }
+  }
   db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(U.newId('n'), u.id, b.id, kind, title, body, Date.now());
   push.pushToUser(u.id, { title, body, tag: `${event}-${b.id}`, url: '#/o/dashboard' });
@@ -437,7 +447,6 @@ route('POST', '/api/bookings', { auth: true }, ctx => {
   const open = U.toMin(salon.open), close = U.toMin(salon.close);
   if (start < open || start + duration > close || (start - open) % U.SLOT_STEP !== 0) throw new HttpError(400, 'This time is outside salon hours');
   if (date === now.date && start < now.min) throw new HttpError(400, 'This time has already passed. Please pick a later slot.');
-  if (noShowCount(ctx.user.phone) >= NOSHOW_BLOCK) throw new HttpError(403, 'Online booking is paused for your number because of missed appointments. Please call the salon.');
 
   const out = tx(() => {
     const upcoming = db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE user_id = ? AND status = 'confirmed' AND started_at IS NULL
@@ -500,10 +509,15 @@ route('GET', '/api/staff/bookings', { staff: true }, ctx => {
   const rows = ctx.barberId
     ? db.prepare(`${BOOKING_SELECT} WHERE b.salon_id = ? AND b.barber_id = ? AND b.date >= ? ORDER BY b.date, b.start LIMIT 3000`).all(ctx.salon.id, ctx.barberId, from)
     : db.prepare(`${BOOKING_SELECT} WHERE b.salon_id = ? AND b.date >= ? ORDER BY b.date, b.start LIMIT 5000`).all(ctx.salon.id, from);
-  const since = U.addDays(U.istNow().date, -NOSHOW_DAYS);
-  const ns = new Map(db.prepare(`SELECT customer_phone, COUNT(*) AS n FROM bookings WHERE status = 'noshow' AND date >= ? AND customer_phone != '' GROUP BY customer_phone`)
-    .all(since).map(r => [r.customer_phone, r.n]));
-  return { bookings: rows.map(r => ({ ...bookingOut(r), customerNoShows: ns.get(r.customer_phone) || 0 })) };
+  const since = U.addDays(U.istNow().date, -RISK_DAYS);
+  const rec = new Map(db.prepare(`SELECT customer_phone, SUM(status = 'noshow') AS ns, SUM(status = 'cancelled' AND cancelled_by = 'customer') AS cx
+    FROM bookings WHERE date >= ? AND customer_phone != '' GROUP BY customer_phone`).all(since).map(r => [r.customer_phone, r]));
+  return { bookings: rows.map(r => {
+    const x = rec.get(r.customer_phone) || { ns: 0, cx: 0 };
+    // a booking's own cancellation doesn't count against it
+    const cx = x.cx - (r.status === 'cancelled' && r.cancelled_by === 'customer' ? 1 : 0), ns = x.ns - (r.status === 'noshow' ? 1 : 0);
+    return { ...bookingOut(r), customerNoShows: ns, customerCancels: cx, risky: r.source === 'online' && (ns >= RISK_NOSHOWS || cx >= RISK_CANCELS) };
+  }) };
 });
 route('GET', '/api/staff/team', { staff: true }, ctx => {
   const svcMap = barberServiceMap();
@@ -548,8 +562,10 @@ route('POST', '/api/staff/bookings/:id/status', { staff: true }, ctx => {
     if (status === 'noshow') db.prepare('DELETE FROM ratings WHERE booking_id = ?').run(b.id);   // no review for a visit that didn't happen
   });
   if (status === 'cancelled' && !isPast(b)) {
-    notify(b, 'cancel', 'Appointment cancelled',
-      `Sorry, ${b.salon_name} had to cancel your ${U.timeLabel(b.start)} appointment on ${b.date}${reason ? ` (${reason})` : ''}. Please book another slot in TrimSlot.`,
+    notify(b, 'cancel', ctx.body.rejected ? 'Booking not accepted' : 'Appointment cancelled',
+      ctx.body.rejected
+        ? `Sorry, ${b.salon_name} couldn't accept your ${U.timeLabel(b.start)} booking on ${b.date}${reason ? ` (${reason})` : ''}.`
+        : `Sorry, ${b.salon_name} had to cancel your ${U.timeLabel(b.start)} appointment on ${b.date}${reason ? ` (${reason})` : ''}. Please book another slot in TrimSlot.`,
       { time: U.timeLabel(b.start), date: b.date, salon: b.salon_name });
   }
   recomputeDelays(b.salon_id, b.barber_id, b.date);
