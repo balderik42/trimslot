@@ -67,6 +67,8 @@ addColumn('bookings', 'finished_at', 'INTEGER');
 addColumn('bookings', 'delay_min', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('bookings', 'notified_delay', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('bookings', 'created_by', 'TEXT');
+addColumn('bookings', 'reminded_at', 'INTEGER');                     // appointment reminder sent (once)
+addColumn('salons', 'approved', 'INTEGER NOT NULL DEFAULT 1');       // existing salons stay live; new ones start at 0
 db.exec(`
 CREATE TABLE IF NOT EXISTS barber_services (
   barber_id TEXT NOT NULL REFERENCES barbers(id), service_id TEXT NOT NULL REFERENCES services(id),

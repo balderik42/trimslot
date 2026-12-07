@@ -10,7 +10,7 @@
  *   Notices without a template are only shown in the app (and logged).
  */
 const PROVIDER = process.env.SMS_PROVIDER || 'console';
-const NOTICE_TEMPLATES = { delay: process.env.MSG91_DELAY_TEMPLATE_ID, cancel: process.env.MSG91_CANCEL_TEMPLATE_ID };
+const NOTICE_TEMPLATES = { delay: process.env.MSG91_DELAY_TEMPLATE_ID, cancel: process.env.MSG91_CANCEL_TEMPLATE_ID, reminder: process.env.MSG91_REMINDER_TEMPLATE_ID };
 
 async function msg91(templateId, phone, vars) {
   const res = await fetch('https://control.msg91.com/api/v5/flow', {

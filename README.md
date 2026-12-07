@@ -7,6 +7,11 @@ Mobile-first salon booking with two sides, backed by a Node.js API and a SQLite 
 - **Barber**: the owner adds the barber's mobile number; the barber signs in with OTP and sees only their own queue and sales. Start → Mark as finished, No-show, Cancel (customer is told the reason), and add walk-in (offline) bookings. Barbers get a **new-booking alert** (bell + phone alert) for every online booking in their queue, when the owner adds a walk-in for them, and a **cancellation alert** when a customer cancels.
 - **Running-late alerts**: when a service runs over its time, the app works out the knock-on delay for the next customers of that barber. Anyone whose turn moves by 10+ minutes gets a notification ("may be delayed by about 10 minutes"), and again if it grows by another 5+ minutes. Shown in the app (bell icon) and as a **phone alert even when the app is closed** (Web Push) once the customer turns on "Phone alerts". Cancellations by the salon are sent the same way.
 
+- **No-show protection**: a customer can hold at most 2 upcoming online bookings; 3 no-shows in 90 days pauses online booking for that number (staff can still add walk-ins). Staff see a customer's recent no-show count in the queue. A reminder goes out ~2 hours before each online booking ("Reminder sent" shows in the queue).
+- **Salon approval + admin**: new salons stay hidden until a TrimSlot admin (`ADMIN_PHONES`) approves them at `#/admin`, which also shows 7- and 30-day numbers (bookings, walk-ins, cancellations, no-show rate, new customers).
+- **Privacy & account deletion**: `/privacy` and `/terms` (placeholder text in `legal/` – replace before launch); *Profile → Delete my account* cancels upcoming bookings and removes the person's name and number.
+- **Launch area**: Kondotty is the default city (with Malappuram and Manjeri).
+
 ## Run locally
 
 Needs Node.js 22.13 or newer (Node 24 LTS recommended) (uses the built-in `node:sqlite`, no `npm install` required).
@@ -47,6 +52,9 @@ The "Demo owner" button signs in as the owner of The Gentlemen's Den; "Demo barb
 
 ## Going live
 
+Step-by-step server setup (Caddy, systemd, firewall, daily backups with `scripts/backup.js`): see **[DEPLOY.md](DEPLOY.md)**.
+
+
 1. **SMS provider** – sign up with MSG91 (or similar), register a DLT template containing `##otp##`, then set:
    ```
    NODE_ENV=production
@@ -72,6 +80,8 @@ The "Demo owner" button signs in as the owner of The Gentlemen's Den; "Demo barb
 
 Public: `GET /api/config`, `GET /api/bootstrap`, `POST /api/auth/otp`, `POST /api/auth/verify`
 Signed in: `GET/PATCH /api/me`, `POST /api/auth/logout`, `GET /api/my/bookings`, `POST /api/bookings`, `POST /api/bookings/:id/cancel`, `POST /api/bookings/:id/rate`
+Account: `DELETE /api/me` (delete account)
+Admin (`ADMIN_PHONES`): `GET /api/admin/overview`, `POST /api/admin/salons/:id/approve`
 Notifications: `GET /api/notifications`, `POST /api/notifications/read`, `POST /api/push/subscribe`, `POST /api/push/unsubscribe`, `POST /api/push/test`; photos: `GET /api/photos/:barberId`
 Owner or barber (barber limited to self): `GET /api/staff/bookings`, `GET /api/staff/team`, `POST /api/staff/bookings` (walk-in), `POST /api/staff/bookings/:id/start`, `/finish`, `/status`, `PUT /api/staff/barbers/:id/photo`
 Owner only: `POST/PUT /api/owner/salon`, `POST /api/owner/salon/accepting`, `POST/PUT/DELETE /api/owner/barbers[/:id]` (with `phone`, `serviceIds`), `POST/PUT/DELETE /api/owner/services[/:id]` (with `barberIds`)

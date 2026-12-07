@@ -1,5 +1,10 @@
 /* Demo data for TrimSlot. Swap with a real backend (Firebase / Supabase / your API) for production. */
+const DEFAULT_CITY = 'Kondotty';
 const CITIES = {
+  // launch area first (Malappuram district, Kerala)
+  Kondotty: { lat: 11.1474, lng: 75.9617 },
+  Malappuram: { lat: 11.0510, lng: 76.0711 },
+  Manjeri: { lat: 11.1203, lng: 76.1199 },
   Bengaluru: { lat: 12.9716, lng: 77.5946 },
   Mumbai: { lat: 19.0760, lng: 72.8777 },
   Delhi: { lat: 28.6139, lng: 77.2090 },
@@ -89,4 +94,4 @@ const SEED_COMMENTS = [
 ];
 
 // Shared with the Node server (used for seeding demo data)
-if (typeof module !== 'undefined') module.exports = { CITIES, SVC_MEN, SVC_WOMEN, SEED_SALONS, SEED_NAMES, SEED_COMMENTS };
+if (typeof module !== 'undefined') module.exports = { DEFAULT_CITY, CITIES, SVC_MEN, SVC_WOMEN, SEED_SALONS, SEED_NAMES, SEED_COMMENTS };
