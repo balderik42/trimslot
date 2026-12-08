@@ -305,7 +305,7 @@ route('GET', '/api/me', { auth: true }, ctx => ({ user: userOut(ctx.user), ...ro
 route('DELETE', '/api/me', { auth: true }, ctx => {
   const u = ctx.user;
   if (db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(u.id)) {
-    throw new HttpError(400, 'You own a salon on TrimSlot. Please contact TrimSlot support to close it or hand it over first, then delete your account.');
+    throw new HttpError(400, 'You own a salon on Kyoo. Please contact Kyoo support to close it or hand it over first, then delete your account.');
   }
   const n = U.istNow();
   const upcoming = db.prepare(`SELECT id, salon_id, barber_id, date FROM bookings WHERE (user_id = ? OR customer_phone = ?) AND status = 'confirmed' AND started_at IS NULL
@@ -371,7 +371,7 @@ route('POST', '/api/admin/salons/:id/approve', { auth: true }, ctx => {
   const approved = ctx.body.approved ? 1 : 0;
   db.prepare('UPDATE salons SET approved = ? WHERE id = ?').run(approved, s.id);
   if (approved && !s.approved && s.owner_id) {
-    const title = 'Your salon is live 🎉', body = `${s.name} is approved. Customers can now find you and book on TrimSlot.`;
+    const title = 'Your salon is live 🎉', body = `${s.name} is approved. Customers can now find you and book on Kyoo.`;
     db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?)')
       .run(U.newId('n'), s.owner_id, 'approved', title, body, Date.now());
     push.pushToUser(s.owner_id, { title, body, tag: `approved-${s.id}`, url: '#/o/dashboard' });
@@ -565,7 +565,7 @@ route('POST', '/api/staff/bookings/:id/status', { staff: true }, ctx => {
     notify(b, 'cancel', ctx.body.rejected ? 'Booking not accepted' : 'Appointment cancelled',
       ctx.body.rejected
         ? `Sorry, ${b.salon_name} couldn't accept your ${U.timeLabel(b.start)} booking on ${b.date}${reason ? ` (${reason})` : ''}.`
-        : `Sorry, ${b.salon_name} had to cancel your ${U.timeLabel(b.start)} appointment on ${b.date}${reason ? ` (${reason})` : ''}. Please book another slot in TrimSlot.`,
+        : `Sorry, ${b.salon_name} had to cancel your ${U.timeLabel(b.start)} appointment on ${b.date}${reason ? ` (${reason})` : ''}. Please book another slot in Kyoo.`,
       { time: U.timeLabel(b.start), date: b.date, salon: b.salon_name });
   }
   recomputeDelays(b.salon_id, b.barber_id, b.date);
