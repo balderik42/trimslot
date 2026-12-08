@@ -82,7 +82,9 @@ const bookingOut = r => {
     createdAt: r.created_at, rated: !!r.rated, remindedAt: r.reminded_at || null,
   };
 };
-const userOut = u => ({ id: u.id, phone: u.phone, name: u.name });
+const userOut = u => ({ id: u.id, phone: u.phone, name: u.name,
+  reminders: { dayBefore: u.remind_daybefore !== 0, rebookWeeks: u.rebook_weeks ?? 2 } });
+const REBOOK_CHOICES = [0, 2, 3, 4, 6];   // weeks; 0 = off
 const DELETED_NAME = 'Deleted user';
 const publicName = n => { if (n === DELETED_NAME) return n; const p = String(n).trim().split(/\s+/); return p.length > 1 ? `${p[0]} ${p[p.length - 1][0]}.` : p[0]; };
 
@@ -111,11 +113,11 @@ function rolesOf(user) {
 }
 
 /* ---------------- notifications & live queue ---------------- */
-function notify(b, kind, title, body, smsVars) {
+function notify(b, kind, title, body, smsVars, url = '#/c/bookings') {
   if (b.user_id) {
     db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(U.newId('n'), b.user_id, b.id, kind, title, body, Date.now());
-    push.pushToUser(b.user_id, { title, body, tag: `${kind}-${b.id}`, url: '#/c/bookings' });
+    push.pushToUser(b.user_id, { title, body, tag: `${kind}-${b.id}`, url });
   }
   sendNotice(b.customer_phone, kind, body, smsVars);
 }
@@ -327,9 +329,16 @@ route('DELETE', '/api/me', { auth: true }, ctx => {
   return { ok: true, cancelled: upcoming.length };
 });
 route('PATCH', '/api/me', { auth: true }, ctx => {
-  const name = str(ctx.body.name, { field: 'your name', min: 2, max: 40 });
-  db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, ctx.user.id);
-  return { user: { ...userOut(ctx.user), name } };
+  const b = ctx.body, u = ctx.user;
+  if (b.name !== undefined) u.name = str(b.name, { field: 'your name', min: 2, max: 40 });
+  if (b.dayBefore !== undefined) u.remind_daybefore = b.dayBefore ? 1 : 0;
+  if (b.rebookWeeks !== undefined) {
+    const w = Number(b.rebookWeeks);
+    if (!REBOOK_CHOICES.includes(w)) throw new HttpError(400, 'Please choose 2, 3, 4 or 6 weeks, or off');
+    u.rebook_weeks = w;
+  }
+  db.prepare('UPDATE users SET name = ?, remind_daybefore = ?, rebook_weeks = ? WHERE id = ?').run(u.name, u.remind_daybefore ?? 1, u.rebook_weeks ?? 2, u.id);
+  return { user: userOut(u) };
 });
 
 /* ---- TrimSlot admin ---- */
@@ -854,8 +863,59 @@ function sendReminders() {
       { salon: b.salon_name, time: U.timeLabel(b.start), code: b.code });
   }
 }
-setInterval(() => { try { sendReminders(); } catch (e) { console.error('Reminders failed:', e); } }, 60e3).unref();
-setTimeout(() => { try { sendReminders(); } catch (e) { console.error('Reminders failed:', e); } }, 5e3).unref();
+/** Evening-before reminder (customer can turn it off): for tomorrow's online bookings that were made on an earlier
+ *  day, sent between 7 PM and 9:30 PM IST (a late window so a restart still catches it). Push + in-app only, no SMS. */
+const DAYBEFORE_FROM = 19 * 60, DAYBEFORE_TO = 21 * 60 + 30;
+function sendDayBefore(n = U.istNow()) {
+  if (n.min < DAYBEFORE_FROM || n.min >= DAYBEFORE_TO) return 0;
+  const todayStart = Date.now() - n.min * 60e3 - 60e3;     // ≈ midnight IST today (a minute early is fine)
+  const due = db.prepare(`${BOOKING_SELECT} JOIN users u ON u.id = b.user_id WHERE b.date = ? AND b.status = 'confirmed' AND b.source = 'online'
+    AND b.daybefore_at IS NULL AND b.created_at < ? AND u.remind_daybefore = 1`).all(U.addDays(n.date, 1), todayStart);
+  const mark = db.prepare('UPDATE bookings SET daybefore_at = ? WHERE id = ? AND daybefore_at IS NULL');
+  let sent = 0;
+  for (const b of due) {
+    if (!mark.run(Date.now(), b.id).changes) continue;
+    const what = JSON.parse(b.services).map(s => s.name).join(', ');
+    notify(b, 'daybefore', `Tomorrow at ${U.timeLabel(b.start)} 🗓️`,
+      `Your ${what} at ${b.salon_name}${b.barber_name ? ` with ${b.barber_name}` : ''} is tomorrow at ${U.timeLabel(b.start)}. Booking code ${b.code}. Can't come? Please cancel in My bookings so someone else can take the slot.`);
+    sent++;
+  }
+  return sent;
+}
+
+/** "Time to book again" (customer picks 2/3/4/6 weeks or off): once per visit, N weeks after the customer's latest
+ *  visit, only when they have nothing booked since. Visits older than N weeks + 14 days are skipped, so turning it on
+ *  doesn't wake up old history. Sent 10 AM – 7 PM IST. Push + in-app only, no SMS. */
+const REBOOK_FROM = 10 * 60, REBOOK_TO = 19 * 60;
+function sendRebookNudges(n = U.istNow()) {
+  if (n.min < REBOOK_FROM || n.min >= REBOOK_TO) return 0;
+  const due = db.prepare(`${BOOKING_SELECT} JOIN users u ON u.id = b.user_id
+    WHERE u.rebook_weeks > 0 AND b.rebook_at IS NULL AND s.approved = 1
+      AND (b.status = 'completed' OR (b.status = 'confirmed' AND b.date < ?))
+      AND b.date <= date(?, '-' || (u.rebook_weeks * 7) || ' days')
+      AND b.date >  date(?, '-' || (u.rebook_weeks * 7 + 14) || ' days')
+      AND NOT EXISTS (SELECT 1 FROM bookings b2 WHERE b2.user_id = b.user_id AND b2.id != b.id AND b2.status IN ('confirmed', 'completed')
+                      AND (b2.date > b.date OR (b2.date = b.date AND b2.start > b.start)))`).all(n.date, n.date, n.date);
+  const mark = db.prepare('UPDATE bookings SET rebook_at = ? WHERE id = ? AND rebook_at IS NULL');
+  const weeksOf = db.prepare('SELECT rebook_weeks FROM users WHERE id = ?');
+  let sent = 0;
+  for (const b of due) {
+    if (!mark.run(Date.now(), b.id).changes) continue;
+    const w = weeksOf.get(b.user_id).rebook_weeks;
+    const what = JSON.parse(b.services)[0]?.name?.toLowerCase() || 'visit';
+    notify(b, 'rebook', 'Time for a fresh cut? ✂️',
+      `It's been ${w} weeks since your ${what} at ${b.salon_name}. Book your next visit${b.barber_name ? ` with ${b.barber_name}` : ''} in a few taps.`,
+      undefined, `#/c/salon/${b.salon_id}`);
+    sent++;
+  }
+  return sent;
+}
+
+function reminderTick() {
+  for (const f of [sendReminders, sendDayBefore, sendRebookNudges]) { try { f(); } catch (e) { console.error(`${f.name} failed:`, e); } }
+}
+setInterval(reminderTick, 60e3).unref();
+setTimeout(reminderTick, 5e3).unref();
 
 // tidy expired sessions/OTPs hourly
 setInterval(() => {
@@ -868,3 +928,5 @@ setInterval(() => {
 server.listen(PORT, () => {
   console.log(`TrimSlot running at http://localhost:${PORT}  (SMS: ${PROVIDER}${DEV_OTP ? ', dev OTP shown in app' : ''})`);
 });
+
+module.exports = { sendDayBefore, sendRebookNudges };   // for tests
