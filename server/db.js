@@ -69,6 +69,11 @@ addColumn('bookings', 'notified_delay', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('bookings', 'created_by', 'TEXT');
 addColumn('bookings', 'reminded_at', 'INTEGER');                     // appointment reminder sent (once)
 addColumn('salons', 'approved', 'INTEGER NOT NULL DEFAULT 1');       // existing salons stay live; new ones start at 0
+// customer reminder choices (Profile → Reminders) and when each extra reminder went out
+addColumn('users', 'remind_daybefore', 'INTEGER NOT NULL DEFAULT 1');  // evening-before reminder for bookings made in advance
+addColumn('users', 'rebook_weeks', 'INTEGER NOT NULL DEFAULT 2');      // "time to book again" N weeks after a visit; 0 = off
+addColumn('bookings', 'daybefore_at', 'INTEGER');
+addColumn('bookings', 'rebook_at', 'INTEGER');
 db.exec(`
 CREATE TABLE IF NOT EXISTS barber_services (
   barber_id TEXT NOT NULL REFERENCES barbers(id), service_id TEXT NOT NULL REFERENCES services(id),

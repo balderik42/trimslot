@@ -721,7 +721,7 @@ function barberSheet(b) {
 function notesSheet() {
   const list = db.notifications;
   return `<h2>Notifications</h2><p class="sub">${isBarber() && ui.mode === 'owner' ? 'New bookings and updates' : 'Updates about your appointments'}</p>
-    ${list.length ? list.map(n => `<div class="note ${n.read ? '' : 'unread'} ${n.kind}"><b>${esc(n.title)}</b><p>${esc(n.body)}</p><small>${new Date(n.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</small></div>`).join('') : '<div class="empty" style="padding:24px"><div class="e">🔕</div><p>No notifications yet.</p></div>'}
+    ${list.length ? list.map(n => `<div class="note ${n.read ? '' : 'unread'} ${n.kind}"><b>${esc(n.title)}</b><p>${esc(n.body)}</p>${n.kind === 'rebook' && findBooking(n.bookingId) ? `<button class="btn sm mt8" data-act="rebook" data-id="${n.bookingId}">${ic('refresh', 'sm')} Book again</button><br/>` : ''}<small>${new Date(n.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</small></div>`).join('') : '<div class="empty" style="padding:24px"><div class="e">🔕</div><p>No notifications yet.</p></div>'}
     ${alertsPrompt('Turn on phone alerts')}`;
 }
 
@@ -737,6 +737,7 @@ function viewCustomerProfile() {
         <div class="field"><label>Name</label><input class="input" name="name" required maxlength="40" value="${esc(u.name || '')}" placeholder="Your name"/></div>
         <button class="btn block" type="submit">Save</button>
       </form></div>` : ''}
+    ${u ? remindersCard(u) : ''}
     <div class="card" style="padding:4px 16px">
       ${u ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>` : ''}
       ${u ? alertsMenuItem() : ''}
@@ -748,6 +749,23 @@ function viewCustomerProfile() {
     </div>
     ${u ? deleteAccountLink() : ''}
   </div>${tabbar('customer', 'profile')}`;
+}
+
+/* Profile → Reminders: evening-before reminder on/off, and "time to book again" after 2/3/4/6 weeks or off. */
+function remindersCard(u) {
+  const r = u.reminders || { dayBefore: true, rebookWeeks: 2 };
+  const weeks = [[0, 'Off'], [2, '2 weeks'], [3, '3 weeks'], [4, '4 weeks'], [6, '6 weeks']];
+  return `<div class="card">
+    <h3 style="font-size:16px;margin-bottom:4px">Reminders</h3>
+    <p class="muted xs">Sent as phone alerts and in Notifications.</p>
+    <div class="row mt16" style="align-items:flex-start;gap:12px">
+      <div class="grow"><b class="small">Evening before my appointment</b><p class="muted xs mt8" style="margin-top:2px">At 7 PM the day before, if you booked on an earlier day. You still get a reminder 2 hours before.</p></div>
+      <button class="switch ${r.dayBefore ? 'on' : ''}" data-act="setDayBefore" aria-label="Evening-before reminder" aria-pressed="${r.dayBefore}"></button>
+    </div>
+    <div class="mt16"><b class="small">Remind me to book again</b><p class="muted xs" style="margin-top:2px">After a visit, if you haven't booked your next one.</p>
+      <div class="check-chips mt8">${weeks.map(([w, l]) => `<button class="chip ${r.rebookWeeks === w ? 'on' : ''}" data-act="setRebook" data-w="${w}">${l}</button>`).join('')}</div>
+    </div>
+  </div>`;
 }
 
 function locationSheet() {
@@ -1378,6 +1396,16 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
     await api(`/owner/services/${v.id}`, { method: 'DELETE' });
     Object.values(st.cart).forEach(c => { const i = c.indexOf(v.id); if (i >= 0) c.splice(i, 1); });
     closeSheet(); await reload(); toast('Service deleted');
+  },
+  setDayBefore: async () => {
+    const on = !(ui.user.reminders?.dayBefore ?? true);
+    const r = await api('/me', { method: 'PATCH', body: { dayBefore: on } });
+    ui.user = r.user; saveUI(); render(); toast(on ? 'Evening-before reminder on' : 'Evening-before reminder off');
+  },
+  setRebook: async el => {
+    const w = Number(el.dataset.w);
+    const r = await api('/me', { method: 'PATCH', body: { rebookWeeks: w } });
+    ui.user = r.user; saveUI(); render(); toast(w ? `We'll remind you ${w} weeks after a visit` : 'Book-again reminder off');
   },
 };
 
