@@ -155,7 +155,7 @@ function alertsPrompt(label) {
   const s = alertsStatus();
   if (s === 'off') return `<button class="btn ghost block mt16" data-act="enableAlerts">${ic('bell', 'sm')} ${label}</button>`;
   if (s === 'ios-install') return `<button class="btn ghost block mt16" data-act="iosHelp">${ic('bell', 'sm')} ${label}</button>`;
-  if (s === 'blocked') return '<p class="xs muted mt12" style="text-align:center">Alerts are blocked for TrimSlot in your browser settings.</p>';
+  if (s === 'blocked') return '<p class="xs muted mt12" style="text-align:center">Alerts are blocked for Kyoo in your browser settings.</p>';
   return '';
 }
 function legalMenuItems() {
@@ -175,7 +175,7 @@ function iosInstallSheet() {
     <ol class="steps-list">
       <li>Tap the <b>Share</b> button in Safari (square with an arrow).</li>
       <li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li>
-      <li>Open <b>TrimSlot</b> from your Home Screen and turn on alerts.</li>
+      <li>Open <b>Kyoo</b> from your Home Screen and turn on alerts.</li>
     </ol>
     <button class="btn block mt16" data-act="closeSheet">Got it</button>`;
 }
@@ -337,12 +337,17 @@ function tabbar(mode, active) {
   return `<nav class="tabbar">${tabs.map(([k, i, l, h]) => `<a class="tab ${k === active ? 'on' : ''}" href="${h}">${ic(i)}${l}${k === 'bookings' && up ? `<span class="badge">${up}</span>` : ''}</a>`).join('')}</nav>`;
 }
 
+/* ---- Kyoo logo (3C): "kyo" + an amber token with 1, "with Kyoo you are next" ---- */
+const kyooLogo = (h = 34, dark = false) => `<svg class="logo" viewBox="0 8 232 100" height="${h}" role="img" aria-label="Kyoo"><text x="166" y="84" text-anchor="end" font-family="Outfit, sans-serif" font-weight="700" font-size="96" fill="${dark ? '#FFFFFF' : '#111827'}" letter-spacing="-2">kyo</text><circle cx="197" cy="58" r="30" fill="#F5A524"/><text x="197" y="73" text-anchor="middle" font-family="Outfit, sans-serif" font-weight="700" font-size="42" fill="#111827">1</text></svg>`;
+const kyooMark = () => '<svg class="logo" viewBox="0 0 96 96" role="img" aria-label="Kyoo"><rect width="96" height="96" rx="22" fill="#0E7C66"/><circle cx="48" cy="48" r="28" fill="#F5A524"/><text x="48" y="64" text-anchor="middle" font-family="Outfit, sans-serif" font-weight="700" font-size="44" fill="#111827">1</text></svg>';
+
 /* =========================================================
    VIEWS – common
    ========================================================= */
 function viewLanding() {
   return `<div class="landing">
-    <div class="brand"><span class="logo">${ic('scissors')}</span>TrimSlot</div>
+    <div class="brand">${kyooLogo(40)}</div>
+    <p class="tagline">Skip the queue.</p>
     <div class="hero">
       <h1>Your chair is <span>ready</span> when you are.</h1>
       <p>Find the nearest salon, pick your favourite barber and lock a slot in 3 taps. No more waiting in queues.</p>
@@ -419,7 +424,7 @@ function salonListHTML() {
   const head = `<div class="section-head"><h2>${ui.loc ? 'Salons near you' : 'Popular salons'}</h2><span>${list.length} found</span></div>`;
   if (!list.length) return head + `<div class="empty"><div class="e">🔍</div><h3>No salons found</h3><p>Try a different search, filter or location.</p></div>`;
   const far = list[0].d != null && list[0].d > 50 && !st.search;
-  return head + (far ? `<div class="banner" style="margin:0 0 14px">${ic('pin')}<span>No salons on TrimSlot within 50 km yet. Showing the nearest ones.</span></div>` : '') + list.map(({ s, d, r }) => salonCard(s, d, r)).join('');
+  return head + (far ? `<div class="banner" style="margin:0 0 14px">${ic('pin')}<span>No salons on Kyoo within 50 km yet. Showing the nearest ones.</span></div>` : '') + list.map(({ s, d, r }) => salonCard(s, d, r)).join('');
 }
 function salonCard(s, d, r) {
   const open = isOpenNow(s); const ns = nextSlot(s);
@@ -735,7 +740,7 @@ function viewCustomerProfile() {
     <div class="card" style="padding:4px 16px">
       ${u ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>` : ''}
       ${u ? alertsMenuItem() : ''}
-      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">TrimSlot admin</span>${ic('right', 'sm')}</button>` : ''}
+      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Kyoo admin</span>${ic('right', 'sm')}</button>` : ''}
       <button class="menu-item" data-act="openLocation"><span class="mi">${ic('pin', 'sm')}</span><span class="grow">Location: ${esc(ui.loc?.label || 'Not set')}</span>${ic('right', 'sm')}</button>
       <button class="menu-item" data-act="setMode" data-mode="owner"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Salon owner / barber login</span>${ic('right', 'sm')}</button>
       ${legalMenuItems()}
@@ -759,7 +764,7 @@ function viewOwnerLogin() {
   if (auth.mode !== 'owner') startAuth({ mode: 'owner', cta: `Get OTP ${ic('right', 'sm')}`, after: async () => { auth.mode = null; go(ui.role ? '#/o/dashboard' : '#/o/setup'); } });
   return `<div class="screen no-tab">
     <div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
-    <div class="brand"><span class="logo">${ic('scissors')}</span>TrimSlot for Business</div>
+    <div class="brand">${kyooLogo(34)}<span class="biz">for Business</span></div>
     <h1 class="greet mt24">Grow your salon with <span>online bookings</span></h1>
     <p class="muted mt12" style="line-height:1.5">Owners: list your salon for free. Barbers: sign in with the mobile number your owner added to see your queue and sales.</p>
     <div class="card mt24"><div id="authBox">${authHTML()}</div></div>
@@ -821,7 +826,7 @@ function viewStaffDashboard() {
       ${me ? `<button class="icon-btn bell" data-act="openNotes" aria-label="Notifications">${ic('bell')}${unreadCount() ? `<span class="dot-badge">${unreadCount()}</span>` : ''}</button>` : ''}
       ${isOwner() ? `<button class="row small bold" data-act="toggleAccepting" title="Accept online bookings"><span class="switch ${s.accepting !== false ? 'on' : ''}"></span></button>` : ''}
     </div>
-    ${s.approved === false ? `<div class="banner">${ic('clock')}<span class="grow"><b>Waiting for approval.</b> TrimSlot checks every new salon before customers can see it. Add your barbers and services meanwhile.</span></div>` : ''}
+    ${s.approved === false ? `<div class="banner">${ic('clock')}<span class="grow"><b>Waiting for approval.</b> Kyoo checks every new salon before customers can see it. Add your barbers and services meanwhile.</span></div>` : ''}
     ${isOwner() && s.accepting === false ? `<div class="banner" style="background:var(--danger-soft);color:var(--danger)">Online bookings are paused. Customers can't see your salon.</div>` : ''}
     ${me && ['off', 'ios-install'].includes(alertsStatus()) ? `<div class="banner">${ic('bell')}<span class="grow">Get a phone alert for every new booking, even when the app is closed.</span><button class="btn sm" data-act="${alertsStatus() === 'off' ? 'enableAlerts' : 'iosHelp'}">Turn on</button></div>` : ''}
     ${noSetup ? `<div class="banner">${ic('zap')}<span class="grow">Add at least one barber and one service so customers can book.</span><button class="btn sm" data-act="go" data-href="#/o/manage">Add</button></div>` : ''}
@@ -942,7 +947,7 @@ function viewAdmin() {
       ${s.phone ? `<a class="btn ghost" href="tel:+91${esc(s.phone)}">${ic('phone', 'xs')} Call salon</a>` : ''}</div>
   </div>`;
   return `<div class="screen no-tab">
-    <div class="row between"><h1 class="page-title">TrimSlot admin</h1><button class="btn ghost sm" data-act="adminRefresh">Refresh</button></div>
+    <div class="row between"><h1 class="page-title">Kyoo admin</h1><button class="btn ghost sm" data-act="adminRefresh">Refresh</button></div>
     ${adminData.at ? '' : '<div class="splash" style="min-height:120px"><div class="spinner"></div></div>'}
     <div class="card"><table class="admin-stats"><thead><tr><th></th><th>7 days</th><th>30 days</th></tr></thead><tbody>
       <tr><td>Salons live</td><td colspan="2">${adminData.live}</td></tr>
@@ -1070,7 +1075,7 @@ function viewStaffProfile() {
     </div>
     <div class="card" style="padding:4px 16px">
       ${me ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>${alertsMenuItem()}` : ''}
-      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">TrimSlot admin</span>${ic('right', 'sm')}</button>` : ''}
+      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Kyoo admin</span>${ic('right', 'sm')}</button>` : ''}
       <button class="menu-item" data-act="go" data-href="#/c/salon/${s.id}" data-mode-switch="customer"><span class="mi">👀</span><span class="grow">See salon as a customer</span>${ic('right', 'sm')}</button>
       <button class="menu-item" data-act="setMode" data-mode="customer"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Switch to customer app</span>${ic('right', 'sm')}</button>
       ${legalMenuItems()}
@@ -1153,9 +1158,9 @@ async function afterLogin(r) {
    ========================================================= */
 const A = {
   deleteAccount: async () => {
-    if (isOwner()) return alert('You own a salon on TrimSlot. Please contact TrimSlot support to close it or hand it over first, then you can delete your account.');
+    if (isOwner()) return alert('You own a salon on Kyoo. Please contact Kyoo support to close it or hand it over first, then you can delete your account.');
     const n = myUpcoming().length;
-    if (!confirm(`Delete your TrimSlot account?
+    if (!confirm(`Delete your Kyoo account?
 
 ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Your name and mobile number will be removed and you'll be signed out. This can't be undone.`)) return;
     await dropPush();
@@ -1195,7 +1200,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   quickBook: (el, e) => { e.stopPropagation(); go('#/c/book/' + el.dataset.id); },
   share: async el => {
     const s = salonById(el.dataset.id); const url = location.href;
-    try { if (navigator.share) await navigator.share({ title: s.name, text: `Book a slot at ${s.name} on TrimSlot`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch (err) { /* cancelled */ }
+    try { if (navigator.share) await navigator.share({ title: s.name, text: `Book a slot at ${s.name} on Kyoo`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch (err) { /* cancelled */ }
   },
   toggleSvc: el => {
     const v = svcById(el.dataset.id); const c = cartOf(v.salonId);
@@ -1271,7 +1276,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
     const free = ta.value.split('\n').filter(l => !l.startsWith('👍 ')).join('\n').trim();
     ta.value = (tags.length ? '👍 ' + tags.join(', ') + (free ? '\n' : '') : '') + free;
   },
-  customerLogout: async () => { if (!confirm('Sign out of TrimSlot?')) return; await logout(); render(); toast('Signed out'); },
+  customerLogout: async () => { if (!confirm('Sign out of Kyoo?')) return; await logout(); render(); toast('Signed out'); },
 
   /* business */
   demoLogin: async el => {
@@ -1519,7 +1524,7 @@ setInterval(async () => {
 }, 30000);
 
 async function boot() {
-  $('#app').innerHTML = `<div class="splash"><span class="logo">${ic('scissors')}</span><div class="spinner"></div></div>`;
+  $('#app').innerHTML = `<div class="splash">${kyooMark()}<div class="spinner"></div></div>`;
   try {
     const [c] = await Promise.all([api('/config'), loadPublic(), initSW()]);
     cfg = c;
@@ -1529,7 +1534,7 @@ async function boot() {
     await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush()]);
     render();
   } catch (e) {
-    $('#app').innerHTML = `<div class="screen"><div class="empty"><div class="e">📡</div><h3>Can't reach TrimSlot</h3><p>${esc(e.message)}</p><button class="btn mt16" onclick="boot()">Try again</button></div></div>`;
+    $('#app').innerHTML = `<div class="screen"><div class="empty"><div class="e">📡</div><h3>Can't reach Kyoo</h3><p>${esc(e.message)}</p><button class="btn mt16" onclick="boot()">Try again</button></div></div>`;
   }
 }
 boot();
