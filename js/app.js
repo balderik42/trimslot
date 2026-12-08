@@ -371,16 +371,17 @@ function viewExplore() {
   const up = myUpcoming()[0];
   const unread = unreadCount();
   return `<div class="screen">
-    <div class="topbar">
-      <button class="loc-pill" data-act="openLocation">
-        <span class="pin">${ic('pin')}</span>
-        <span class="grow" style="min-width:0"><small>${name ? `Hi ${esc(name)} 👋` : 'Your location'}</small><b class="ellipsis">${esc(ui.loc?.label || 'Choose location')} ${ic('down', 'sm')}</b></span>
-      </button>
+    <div class="topbar home-top">
+      <a class="home-logo" href="#/c/explore" aria-label="Kyoo home">${kyooLogo(26)}</a>
       <div class="row">
         ${ui.user ? `<button class="icon-btn bell" data-act="openNotes" aria-label="Notifications">${ic('bell')}${unread ? `<span class="dot-badge">${unread}</span>` : ''}</button>` : ''}
         <a href="#/c/profile">${avatar(ui.user?.name || 'Guest', 'sm')}</a>
       </div>
     </div>
+    <button class="loc-pill home-loc" data-act="openLocation">
+      <span class="pin">${ic('pin')}</span>
+      <span class="grow" style="min-width:0"><small>${name ? `Hi ${esc(name)} 👋` : 'Your location'}</small><b class="ellipsis">${esc(ui.loc?.label || 'Choose location')} ${ic('down', 'sm')}</b></span>
+    </button>
     <h1 class="greet">Look sharp.<br/>Book your <span>perfect cut</span></h1>
     <label class="search">${ic('search')}<input data-input="search" type="search" placeholder="Search salon, area or service" value="${esc(st.search)}" /></label>
     <div class="chips scroll-x">
@@ -633,7 +634,7 @@ function viewSuccess(id) {
     <div class="check-ring">${ic('check')}</div>
     <h1>Booking confirmed!</h1><p>See you soon, ${esc(b.customerName.split(' ')[0])} ✨</p>
     <div class="ticket">
-      <div class="t-top"><small>${dateLabel(b.date)}</small><h3>${timeLabel(b.start)} – ${timeLabel(b.start + b.duration)}</h3></div>
+      <div class="t-top"><div class="row between" style="align-items:flex-start"><div><small>${dateLabel(b.date)}</small><h3>${timeLabel(b.start)} – ${timeLabel(b.start + b.duration)}</h3></div><span class="t-logo">${kyooLogo(22, true)}</span></div></div>
       <div class="t-body">
         <div class="row">${barberAvatar(br, 'sm')}<div class="grow"><b>${esc(s.name)}</b><div class="small muted">with ${esc(b.barberName)}</div></div></div>
         <div class="summary mt16" style="margin-bottom:0">
