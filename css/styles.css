@@ -522,3 +522,10 @@ h1, h2, h3, .greet, .page-title, .brand, .hero h1, .section-head h2, .sheet h2, 
 }
 .hero h1, .greet, .page-title { letter-spacing: -.6px; }
 .tagline { font-family: var(--font-head); font-weight: 600; color: var(--ink-2); font-size: 15px; margin-top: 6px; }
+
+/* Kyoo logo on the customer home header and the booking ticket */
+.home-top { margin-bottom: 10px; }
+.home-logo { display: inline-flex; align-items: center; }
+.home-logo .logo, .t-logo .logo { display: block; width: auto; }
+.home-loc { margin-bottom: 16px; }
+.t-logo { flex-shrink: 0; margin-top: 2px; }
