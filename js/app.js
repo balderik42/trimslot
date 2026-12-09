@@ -349,13 +349,15 @@ const kyooWord = fill => { const n = ++logoN; return '<g><clipPath id="kq' + n +
   + '<g><clipPath id="yq' + n + '"><rect x="254" width="236" height="160"/></clipPath><g clip-path="url(#yq' + n + ')" stroke="' + fill + '" stroke-width="48" fill="none"><path d="M248-22L372 92L496-22"/></g><rect x="348" y="84" width="48" height="76" fill="' + fill + '"/></g>'
   + '<path fill="' + fill + '" fill-rule="evenodd" d="M568 0H676Q728 0 728 52V108Q728 160 676 160H568Q516 160 516 108V52Q516 0 568 0ZM580 48H664Q680 48 680 64V96Q680 112 664 112H580Q564 112 564 96V64Q564 48 580 48Z"/>'
   + '<path fill="' + fill + '" fill-rule="evenodd" d="M806 0H914Q966 0 966 52V108Q966 160 914 160H806Q754 160 754 108V52Q754 0 806 0ZM818 48H902Q918 48 918 64V96Q918 112 902 112H818Q802 112 802 96V64Q802 48 818 48Z"/>'; };
-/** Small logo. withK = lime/black K beside the KYOO name (headers), with a wide gap so it doesn't read "KKYOO".
+/** Small logo. withK = lime K beside the KYOO name (headers), with a wide gap so it doesn't read "KKYOO".
     dark = on black (lime K, white name). Without the K: the name only (ticket). */
 const kyooLogo = (h = 34, dark = false, withK = false) => {
   const word = kyooWord(dark ? '#FFFFFF' : '#000000');
   if (!withK) return '<svg class="logo" viewBox="0 0 966 160" height="' + h + '" role="img" aria-label="Kyoo">' + word + '</svg>';
-  // K 200 tall (a little taller than the 160-tall name), name centred on it, 90 gap
-  return '<svg class="logo" viewBox="0 0 1324 200" height="' + h + '" role="img" aria-label="Kyoo"><g transform="scale(' + (200 / 291.1).toFixed(4) + ')">' + kShape(dark ? '#BCFA11' : '#000000') + '</g><g transform="translate(358 20)">' + word + '</g></svg>';
+  // on black: lime K beside white name. On light screens: lime K on a black tile (like the app icon) beside the black name,
+  // because lime straight on a light background is almost invisible.
+  if (dark) return '<svg class="logo" viewBox="0 0 1324 200" height="' + h + '" role="img" aria-label="Kyoo"><g transform="scale(' + (200 / 291.1).toFixed(4) + ')">' + kShape('#BCFA11') + '</g><g transform="translate(358 20)">' + word + '</g></svg>';
+  return '<svg class="logo" viewBox="0 0 1286 260" height="' + h + '" role="img" aria-label="Kyoo"><rect width="260" height="260" rx="64" fill="#000"/><g transform="translate(30 55.3) scale(.5131)">' + kShape('#BCFA11') + '</g><g transform="translate(320 50)">' + word + '</g></svg>';
 };
 /** App-icon style mark: lime K on a black tile. */
 const kyooMark = () => '<svg class="logo" viewBox="0 0 100 100" role="img" aria-label="Kyoo"><rect width="100" height="100" rx="22" fill="#000"/><g transform="translate(16 24.6) scale(.1744)">' + kShape('#BCFA11') + '</g></svg>';
@@ -394,7 +396,7 @@ function viewExplore() {
   const unread = unreadCount();
   return `<div class="screen">
     <div class="topbar home-top">
-      <a class="home-logo" href="#/c/explore" aria-label="Kyoo home">${kyooLogo(22, false, true)}</a>
+      <a class="home-logo" href="#/c/explore" aria-label="Kyoo home">${kyooLogo(28, false, true)}</a>
       <div class="row">
         ${ui.user ? `<button class="icon-btn bell" data-act="openNotes" aria-label="Notifications">${ic('bell')}${unread ? `<span class="dot-badge">${unread}</span>` : ''}</button>` : ''}
         <a href="#/c/profile">${avatar(ui.user?.name || 'Guest', 'sm')}</a>
@@ -805,7 +807,7 @@ function viewOwnerLogin() {
   if (auth.mode !== 'owner') startAuth({ mode: 'owner', cta: `Get OTP ${ic('right', 'sm')}`, after: async () => { auth.mode = null; go(ui.role ? '#/o/dashboard' : '#/o/setup'); } });
   return `<div class="screen no-tab">
     <div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
-    <div class="brand">${kyooLogo(22, false, true)}<span class="biz">for Business</span></div>
+    <div class="brand">${kyooLogo(28, false, true)}<span class="biz">for Business</span></div>
     <h1 class="greet mt24">Grow your salon with <span>online bookings</span></h1>
     <p class="muted mt12" style="line-height:1.5">Owners: list your salon for free. Barbers: sign in with the mobile number your owner added to see your queue and sales.</p>
     <div class="card mt24"><div id="authBox">${authHTML()}</div></div>
