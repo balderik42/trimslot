@@ -1323,19 +1323,8 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
 
   /* business */
   demoLogin: async el => {
-    let phone = el.dataset.phone;
-    if (el.dataset.barber) {
-      phone = '9811111111';
-      // demo: make sure Ravi (first barber of the demo salon) has this number – done through the demo owner
-      const r0 = await api('/auth/otp', { method: 'POST', body: { phone: cfg.demoPhone } });
-      const o = await api('/auth/verify', { method: 'POST', body: { phone: cfg.demoPhone, code: r0.devCode } });
-      setToken(o.token);
-      const team = (await api('/staff/team')).barbers;
-      if (!team.some(b => b.phone === phone)) await api(`/owner/barbers/${team[0].id}`, { method: 'PUT', body: { phone } });
-      await api('/auth/logout', { method: 'POST' }); setToken(null);
-    }
-    const r = await api('/auth/otp', { method: 'POST', body: { phone } });
-    const v = await api('/auth/verify', { method: 'POST', body: { phone, code: r.devCode } });
+    // test mode only: signs straight in as the demo owner or the demo barber (no OTP, so no OTP limits)
+    const v = await api('/auth/demo', { method: 'POST', body: { role: el.dataset.barber ? 'barber' : 'owner' } });
     await afterLogin(v); await loadPublic();
     go('#/o/dashboard'); render();
     toast(isBarber() ? `Signed in as ${ui.user.name} (barber)` : `Signed in as owner of ${staffSalon()?.name}`);
