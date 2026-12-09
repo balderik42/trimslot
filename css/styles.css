@@ -312,7 +312,7 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .landing { min-height: 100vh; padding: 28px 22px 32px; display: flex; flex-direction: column;
   background: radial-gradient(600px 380px at 110% -10%, rgba(188,250,17,.16) 0%, transparent 60%), #000; color: #fff; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 20px; }
-.brand .logo { display: block; height: 26px; width: auto; }
+.brand .logo { display: block; height: 22px; width: auto; }
 .brand .biz { font-family: var(--font); font-size: 12px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--ink); background: var(--lime); padding: 4px 8px; border-radius: 8px; }
 .hero { margin: 48px 0 30px; }
 .hero h1 { font-size: 38px; line-height: 1.1; font-weight: 800; letter-spacing: -1.2px; }
