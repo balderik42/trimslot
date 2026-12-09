@@ -1,8 +1,8 @@
 # Kyoo – salon booking app (India)
 
-Customers see the app as **Kyoo** ("Skip the queue."). The code and repository still use the working name TrimSlot.
+Customers see the app as **Kyoo** ("Skip the wait. Own your time."). The code and repository still use the working name TrimSlot.
 
-Brand: Kyoo green #0E7C66, token amber #F5A524, ink #111827; headings in Outfit, text in Inter. The logo is "kyo" with the last o drawn as an amber token showing 1. App icons in assets/ are drawn by `node scripts/make-icons.js`; run it again after changing the icon.
+Brand (final logo, 9 Dec 2026): the master file is Dilshad's "Kyoo logo.svg": a lime K in three cut pieces above "KYOO", with "SKIP THE WAIT. OWN YOUR TIME.". Lime #BCFA11 on black #000000 with white text; on light backgrounds the logo is all black. The app uses the exact shapes from that file: `node scripts/make-logo-files.js "path/to/Kyoo logo.svg"` writes assets/kyoo-*.svg, the same K is in js/app.js (K_POLYS) and scripts/make-icons.js (app icons, run `node scripts/make-icons.js`). Headers show the lime K on a small black tile beside the black KYOO name; the ticket shows the name only. Big titles use Unbounded, text uses Inter.
 
 Mobile-first salon booking with two sides, backed by a Node.js API and a SQLite database.
 

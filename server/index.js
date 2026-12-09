@@ -282,7 +282,12 @@ route('POST', '/api/auth/verify', ctx => {
     const left = OTP_MAX_ATTEMPTS - row.attempts - 1;
     throw new HttpError(400, left > 0 ? `Incorrect OTP. ${left} attempt${left > 1 ? 's' : ''} left.` : 'Too many wrong attempts. Please request a new OTP.');
   }
-  let name = str(ctx.body.name, { field: 'name', max: 40, required: false });
+  const name = str(ctx.body.name, { field: 'name', max: 40, required: false });
+  return signIn(phone, name);
+});
+
+/** Creates the account if new and starts a session. Used after a correct OTP, and by the test-mode demo logins. */
+function signIn(phone, name) {
   return tx(() => {
     db.prepare('DELETE FROM otps WHERE phone = ?').run(phone);
     let user = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
@@ -298,6 +303,23 @@ route('POST', '/api/auth/verify', ctx => {
       .run(U.sha256(token), user.id, Date.now(), Date.now() + SESSION_DAYS * 864e5);
     return { token, user: userOut(user), ...rolesOf(user), isAdmin: isAdmin(user) };
   });
+}
+
+/* Test mode only (dev OTP on, never in production): one-tap demo logins that skip the OTP and its limits
+   (30 s between codes, 5 an hour), which the demo buttons kept hitting. */
+const DEMO_OWNER = '9000000001', DEMO_BARBER = '9811111111';
+route('POST', '/api/auth/demo', ctx => {
+  if (!DEV_OTP) throw new HttpError(404, 'Not found');
+  if (ctx.body.role !== 'barber') return signIn(DEMO_OWNER, '');
+  const owner = db.prepare('SELECT id FROM users WHERE phone = ?').get(DEMO_OWNER);
+  const salon = owner && db.prepare('SELECT id FROM salons WHERE owner_id = ?').get(owner.id);
+  if (!salon) throw new HttpError(404, 'Demo salon not found');
+  if (!db.prepare('SELECT 1 FROM barbers WHERE salon_id = ? AND phone = ? AND deleted = 0').get(salon.id, DEMO_BARBER)) {
+    const b = db.prepare('SELECT id FROM barbers WHERE salon_id = ? AND deleted = 0 ORDER BY rowid LIMIT 1').get(salon.id);
+    if (!b) throw new HttpError(404, 'Demo salon has no barbers');
+    db.prepare('UPDATE barbers SET phone = ? WHERE id = ?').run(DEMO_BARBER, b.id);
+  }
+  return signIn(DEMO_BARBER, '');
 });
 
 route('POST', '/api/auth/logout', { auth: true }, ctx => { db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(ctx.tokenHash); return { ok: true }; });

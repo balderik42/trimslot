@@ -1,38 +1,36 @@
-/* Draws the Kyoo app icons (logo 3C: amber token with 1 on Kyoo green) as PNG files.
-   No dependencies: node scripts/make-icons.js  → assets/icon-*.png, assets/badge-96.png */
+/* Draws the Kyoo app icons as PNG files: the lime K from the master logo on black.
+   No dependencies: node scripts/make-icons.js  → assets/icon-*.png, assets/badge-96.png
+   The K shape is shared with js/app.js (K_POLYS): change both together. */
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
 
-const GREEN = [14, 124, 102], AMBER = [245, 165, 36], INK = [17, 24, 39], WHITE = [255, 255, 255];
-// the "1" on the token, in a 96-unit box (geometric, like Outfit Bold)
-const ONE = [[45.6, 33], [53.4, 33], [53.4, 64], [46.4, 64], [46.4, 42.2], [41.2, 45.2], [38.6, 39.6]];
+const LIME = [188, 250, 17], BLACK = [0, 0, 0], WHITE = [255, 255, 255];
+// the K from Dilshad's master logo (Kyoo logo.svg), 389.8 × 291.1, fitted into the 100-unit box and centred
+const K_POLYS = ['0,62.6 69,0 134.8,0 134.8,82.3 0,202.9', '0,237.6 268.7,0 384.3,0 56.2,291.1 0,291.1', '174.6,207.9 244.5,147.6 389.8,291.1 260.9,291.1'];
+const KS = 100 / 389.8, KY = (100 - 291.1 * KS) / 2;
+const K = K_POLYS.map(p => p.split(' ').map(q => { const [x, y] = q.split(',').map(Number); return [x * KS, KY + y * KS]; }));
 
 const inPoly = (x, y, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const [xi, yi] = p[i], [xj, yj] = p[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
-const inRound = (x, y, r) => { // 0..96 square with corner radius r (0 = full square)
-  if (x < 0 || y < 0 || x > 96 || y > 96) return false;
-  const cx = Math.min(Math.max(x, r), 96 - r), cy = Math.min(Math.max(y, r), 96 - r);
+const inK = (u, v) => K.some(p => inPoly(u, v, p));
+const inRound = (x, y, r) => {             // 0..100 square with corner radius r (0 = full square)
+  if (x < 0 || y < 0 || x > 100 || y > 100) return false;
+  const cx = Math.min(Math.max(x, r), 100 - r), cy = Math.min(Math.max(y, r), 100 - r);
   return (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
 };
 
-// returns [r,g,b,a] for a point in 96-unit space
+// icon: black tile, lime K scaled by `scale` around the centre (maskable icons keep it in the safe zone)
 function iconAt(x, y, { radius, scale }) {
-  // scale < 1 shrinks the token toward the centre (maskable safe zone)
-  const u = 48 + (x - 48) / scale, v = 48 + (y - 48) / scale;
   if (!inRound(x, y, radius)) return [0, 0, 0, 0];
-  if ((u - 48) ** 2 + (v - 48) ** 2 <= 28 * 28) return inPoly(u, v, ONE) ? [...INK, 255] : [...AMBER, 255];
-  return [...GREEN, 255];
+  const u = 50 + (x - 50) / scale, v = 50 + (y - 50) / scale;
+  return inK(u, v) ? [...LIME, 255] : [...BLACK, 255];
 }
-function badgeAt(x, y) { // white token with the 1 cut out, on transparent (Android status bar)
-  const u = 48 + (x - 48) / 1.45, v = 48 + (y - 48) / 1.45;
-  if ((u - 48) ** 2 + (v - 48) ** 2 > 28 * 28 || inPoly(u, v, ONE)) return [0, 0, 0, 0];
-  return [...WHITE, 255];
-}
+const badgeAt = (x, y) => inK(50 + (x - 50) / .9, 50 + (y - 50) / .9) ? [...WHITE, 255] : [0, 0, 0, 0];   // Android status bar: white on clear
 
 function render(size, fn, ss = 4) {
   const px = Buffer.alloc(size * size * 4);
   for (let py = 0; py < size; py++) for (let qx = 0; qx < size; qx++) {
     let r = 0, g = 0, b = 0, a = 0;
     for (let sy = 0; sy < ss; sy++) for (let sx = 0; sx < ss; sx++) {
-      const c = fn((qx + (sx + .5) / ss) * 96 / size, (py + (sy + .5) / ss) * 96 / size);
+      const c = fn((qx + (sx + .5) / ss) * 100 / size, (py + (sy + .5) / ss) * 100 / size);
       r += c[0] * c[3]; g += c[1] * c[3]; b += c[2] * c[3]; a += c[3];
     }
     const o = (py * size + qx) * 4;
@@ -54,10 +52,10 @@ function png(size, px) {
 
 const out = path.join(__dirname, '..', 'assets');
 const files = {
-  'icon-512.png': render(512, (x, y) => iconAt(x, y, { radius: 22, scale: 1 })),
-  'icon-192.png': render(192, (x, y) => iconAt(x, y, { radius: 22, scale: 1 })),
-  'icon-maskable-512.png': render(512, (x, y) => iconAt(x, y, { radius: 0, scale: .8 })), // Android crops to a circle/squircle
-  'icon-180.png': render(180, (x, y) => iconAt(x, y, { radius: 0, scale: 1 })),            // iPhone rounds the corners itself
+  'icon-512.png': render(512, (x, y) => iconAt(x, y, { radius: 22, scale: .78 })),
+  'icon-192.png': render(192, (x, y) => iconAt(x, y, { radius: 22, scale: .78 })),
+  'icon-maskable-512.png': render(512, (x, y) => iconAt(x, y, { radius: 0, scale: .62 })),  // Android crops to a circle/squircle
+  'icon-180.png': render(180, (x, y) => iconAt(x, y, { radius: 0, scale: .78 })),           // iPhone rounds the corners itself
   'badge-96.png': render(96, badgeAt),
 };
 for (const [n, b] of Object.entries(files)) { fs.writeFileSync(path.join(out, n), b); console.log(n, b.length, 'bytes'); }
