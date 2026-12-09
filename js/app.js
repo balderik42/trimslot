@@ -337,23 +337,25 @@ function tabbar(mode, active) {
   return `<nav class="tabbar">${tabs.map(([k, i, l, h]) => `<a class="tab ${k === active ? 'on' : ''}" href="${h}">${ic(i)}${l}${k === 'bookings' && up ? `<span class="badge">${up}</span>` : ''}</a>`).join('')}</nav>`;
 }
 
-/* ---- Kyoo logo (final, 9 Dec 2026): slanted lime K in three cut pieces + "KYOO" in wide bold capitals.
-   Lime #BCFA11 on black; on light backgrounds the whole logo is black. The K shape matches scripts/make-icons.js. ---- */
-const K_PIECES = [
-  [[20, 12], [38, 12], [38, 88], [20, 88]],      // stem
-  [[44, 46], [66, 12], [88, 12], [56, 56]],      // upper arm
-  [[50, 64], [61, 52], [90, 88], [68, 88]],      // lower leg
-];
-const K_PATH = K_PIECES.map(p => 'M' + p.map(([x, y]) => `${(x + (50 - y) * 0.18).toFixed(1)} ${y}`).join(' L') + 'Z').join(' ');
-const kPath = fill => `<path d="${K_PATH}" fill="${fill}"/>`;
-/** Horizontal logo: K + KYOO. dark = on a black/dark background (lime K, white name). */
-const kyooLogo = (h = 34, dark = false) => `<svg class="logo" viewBox="0 6 440 88" height="${h}" role="img" aria-label="Kyoo">${kPath(dark ? '#BCFA11' : '#0A0A0A')}<text x="112" y="86" font-family="Unbounded, 'Arial Black', sans-serif" font-weight="800" font-size="92" textLength="322" lengthAdjust="spacingAndGlyphs" fill="${dark ? '#FFFFFF' : '#0A0A0A'}">KYOO</text></svg>`;
+/* ---- Kyoo logo: copied exactly from Dilshad's master file "Kyoo logo.svg" (9 Dec 2026).
+   Lime #BCFA11 on black; on light backgrounds the whole logo is black.
+   Regenerate the pieces with scripts/make-logo-files.js; the K is also in scripts/make-icons.js. ---- */
+// K mark: three lime pieces, in a 389.8 × 291.1 box
+const K_POLYS = ['0,62.6 69,0 134.8,0 134.8,82.3 0,202.9', '0,237.6 268.7,0 384.3,0 56.2,291.1 0,291.1', '174.6,207.9 244.5,147.6 389.8,291.1 260.9,291.1'];
+const kShape = fill => K_POLYS.map(p => '<polygon points="' + p + '" fill="' + fill + '"/>').join('');
+// KYOO wordmark in a 966 × 160 box (clip ids made unique per copy so several logos can share a page)
+let logoN = 0;
+const kyooWord = fill => { const n = ++logoN; return '<g><clipPath id="kq' + n + '"><rect width="230" height="160"/></clipPath><g clip-path="url(#kq' + n + ')" stroke="' + fill + '" stroke-width="48" fill="none"><path d="M24 0V160"/><path d="M24 110L200-20"/><path d="M92 64L220 182"/></g></g>'
+  + '<g><clipPath id="yq' + n + '"><rect x="254" width="236" height="160"/></clipPath><g clip-path="url(#yq' + n + ')" stroke="' + fill + '" stroke-width="48" fill="none"><path d="M248-22L372 92L496-22"/></g><rect x="348" y="84" width="48" height="76" fill="' + fill + '"/></g>'
+  + '<path fill="' + fill + '" fill-rule="evenodd" d="M568 0H676Q728 0 728 52V108Q728 160 676 160H568Q516 160 516 108V52Q516 0 568 0ZM580 48H664Q680 48 680 64V96Q680 112 664 112H580Q564 112 564 96V64Q564 48 580 48Z"/>'
+  + '<path fill="' + fill + '" fill-rule="evenodd" d="M806 0H914Q966 0 966 52V108Q966 160 914 160H806Q754 160 754 108V52Q754 0 806 0ZM818 48H902Q918 48 918 64V96Q918 112 902 112H818Q802 112 802 96V64Q802 48 818 48Z"/>'; };
+/** Small logo for headers and the ticket: the KYOO name only (beside the name, the K would read as "KKYOO").
+    dark = on black (white name). The K mark is used on its own: app icon, loading screen, welcome screen. */
+const kyooLogo = (h = 34, dark = false) => '<svg class="logo" viewBox="0 0 966 160" height="' + h + '" role="img" aria-label="Kyoo">' + kyooWord(dark ? '#FFFFFF' : '#000000') + '</svg>';
 /** App-icon style mark: lime K on a black tile. */
-const kyooMark = () => `<svg class="logo" viewBox="0 0 100 100" role="img" aria-label="Kyoo"><rect width="100" height="100" rx="22" fill="#000"/><g transform="translate(11 11) scale(.78)">${kPath('#BCFA11')}</g></svg>`;
-/** Stacked logo for the welcome screen: K above KYOO, tagline under it (on black). */
-const kyooLockup = () => `<div class="lockup"><svg class="k" viewBox="0 0 100 100" aria-hidden="true">${kPath('#BCFA11')}</svg>
-  <svg class="word" viewBox="0 6 330 88" role="img" aria-label="Kyoo"><text x="0" y="86" font-family="Unbounded, 'Arial Black', sans-serif" font-weight="800" font-size="92" textLength="322" lengthAdjust="spacingAndGlyphs" fill="#FFFFFF">KYOO</text></svg>
-  <p class="tagline"><span>SKIP THE WAIT.</span> <span class="lime">OWN YOUR TIME.</span></p></div>`;
+const kyooMark = () => '<svg class="logo" viewBox="0 0 100 100" role="img" aria-label="Kyoo"><rect width="100" height="100" rx="22" fill="#000"/><g transform="translate(16 24.6) scale(.1744)">' + kShape('#BCFA11') + '</g></svg>';
+/** The full master logo for the welcome screen (on black): K above KYOO, tagline, lime bar. */
+const kyooLockup = () => '<img class="lockup" src="assets/kyoo-logo.svg" alt="Kyoo. Skip the wait. Own your time." width="1096" height="750">';
 
 /* =========================================================
    VIEWS – common
@@ -385,7 +387,7 @@ function viewExplore() {
   const unread = unreadCount();
   return `<div class="screen">
     <div class="topbar home-top">
-      <a class="home-logo" href="#/c/explore" aria-label="Kyoo home">${kyooLogo(26)}</a>
+      <a class="home-logo" href="#/c/explore" aria-label="Kyoo home">${kyooLogo(20)}</a>
       <div class="row">
         ${ui.user ? `<button class="icon-btn bell" data-act="openNotes" aria-label="Notifications">${ic('bell')}${unread ? `<span class="dot-badge">${unread}</span>` : ''}</button>` : ''}
         <a href="#/c/profile">${avatar(ui.user?.name || 'Guest', 'sm')}</a>
@@ -647,7 +649,7 @@ function viewSuccess(id) {
     <div class="check-ring">${ic('check')}</div>
     <h1>Booking confirmed!</h1><p>See you soon, ${esc(b.customerName.split(' ')[0])} ✨</p>
     <div class="ticket">
-      <div class="t-top"><div class="row between"><small>${dateLabel(b.date)}</small><span class="t-logo">${kyooLogo(18, true)}</span></div><h3>${timeLabel(b.start)} – ${timeLabel(b.start + b.duration)}</h3></div>
+      <div class="t-top"><div class="row between"><small>${dateLabel(b.date)}</small><span class="t-logo">${kyooLogo(15, true)}</span></div><h3>${timeLabel(b.start)} – ${timeLabel(b.start + b.duration)}</h3></div>
       <div class="t-body">
         <div class="row">${barberAvatar(br, 'sm')}<div class="grow"><b>${esc(s.name)}</b><div class="small muted">with ${esc(b.barberName)}</div></div></div>
         <div class="summary mt16" style="margin-bottom:0">
@@ -796,7 +798,7 @@ function viewOwnerLogin() {
   if (auth.mode !== 'owner') startAuth({ mode: 'owner', cta: `Get OTP ${ic('right', 'sm')}`, after: async () => { auth.mode = null; go(ui.role ? '#/o/dashboard' : '#/o/setup'); } });
   return `<div class="screen no-tab">
     <div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
-    <div class="brand">${kyooLogo(34)}<span class="biz">for Business</span></div>
+    <div class="brand">${kyooLogo(26)}<span class="biz">for Business</span></div>
     <h1 class="greet mt24">Grow your salon with <span>online bookings</span></h1>
     <p class="muted mt12" style="line-height:1.5">Owners: list your salon for free. Barbers: sign in with the mobile number your owner added to see your queue and sales.</p>
     <div class="card mt24"><div id="authBox">${authHTML()}</div></div>

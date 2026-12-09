@@ -1,18 +1,13 @@
-/* Draws the Kyoo app icons as PNG files: the slanted lime K (three cut pieces) on black.
+/* Draws the Kyoo app icons as PNG files: the lime K from the master logo on black.
    No dependencies: node scripts/make-icons.js  → assets/icon-*.png, assets/badge-96.png
-   The K shape is shared with js/app.js (K_PIECES / K_SLANT): change both together. */
+   The K shape is shared with js/app.js (K_POLYS): change both together. */
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
 
 const LIME = [188, 250, 17], BLACK = [0, 0, 0], WHITE = [255, 255, 255];
-// the K in a 100-unit box, before slanting: stem, upper arm, lower leg (gaps between them are the "cuts")
-const K_PIECES = [
-  [[20, 12], [38, 12], [38, 88], [20, 88]],
-  [[44, 46], [66, 12], [88, 12], [56, 56]],
-  [[50, 64], [61, 52], [90, 88], [68, 88]],
-];
-const K_SLANT = 0.18;                       // x shifts right by 0.18 per unit above the middle
-const slant = ([x, y]) => [x + (50 - y) * K_SLANT, y];
-const K = K_PIECES.map(p => p.map(slant));
+// the K from Dilshad's master logo (Kyoo logo.svg), 389.8 × 291.1, fitted into the 100-unit box and centred
+const K_POLYS = ['0,62.6 69,0 134.8,0 134.8,82.3 0,202.9', '0,237.6 268.7,0 384.3,0 56.2,291.1 0,291.1', '174.6,207.9 244.5,147.6 389.8,291.1 260.9,291.1'];
+const KS = 100 / 389.8, KY = (100 - 291.1 * KS) / 2;
+const K = K_POLYS.map(p => p.split(' ').map(q => { const [x, y] = q.split(',').map(Number); return [x * KS, KY + y * KS]; }));
 
 const inPoly = (x, y, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const [xi, yi] = p[i], [xj, yj] = p[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
 const inK = (u, v) => K.some(p => inPoly(u, v, p));

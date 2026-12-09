@@ -2,7 +2,7 @@
 
 Customers see the app as **Kyoo** ("Skip the wait. Own your time."). The code and repository still use the working name TrimSlot.
 
-Brand (final logo, 9 Dec 2026): a slanted lime K made of three cut pieces with "KYOO" in wide bold capitals. Lime #BCFA11 on black #000000 with white text; on light backgrounds the logo is all black. Big titles use Unbounded, text uses Inter. App icons in assets/ are drawn by `node scripts/make-icons.js`; the K shape is defined there and in js/app.js (K_PIECES), so change both together.
+Brand (final logo, 9 Dec 2026): the master file is Dilshad's "Kyoo logo.svg": a lime K in three cut pieces above "KYOO", with "SKIP THE WAIT. OWN YOUR TIME.". Lime #BCFA11 on black #000000 with white text; on light backgrounds the logo is all black. The app uses the exact shapes from that file: `node scripts/make-logo-files.js "path/to/Kyoo logo.svg"` writes assets/kyoo-*.svg, the same K is in js/app.js (K_POLYS) and scripts/make-icons.js (app icons, run `node scripts/make-icons.js`). Small headers show the KYOO name only; the K appears on the welcome screen, loading screen and app icon. Big titles use Unbounded, text uses Inter.
 
 Mobile-first salon booking with two sides, backed by a Node.js API and a SQLite database.
 
