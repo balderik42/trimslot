@@ -61,7 +61,7 @@ seedDemoIfEmpty();
 const salonOut = r => r && ({
   id: r.id, ownerId: r.owner_id, name: r.name, type: r.type, city: r.city, area: r.area, address: r.address,
   lat: r.lat, lng: r.lng, phone: r.phone, open: r.open, close: r.close, closedDays: JSON.parse(r.closed_days),
-  hue: r.hue, about: r.about, accepting: !!r.accepting, approved: !!r.approved, createdAt: r.created_at,
+  hue: r.hue, photo: r.photo_v ? `/api/salon-photos/${r.id}?v=${r.photo_v}` : null, about: r.about, accepting: !!r.accepting, approved: !!r.approved, createdAt: r.created_at,
 });
 const BARBER_COLS = 'id, salon_id, name, specialty, exp, active, phone, photo_v, (password_hash IS NOT NULL) AS has_pin';
 const barberServiceMap = () => {
@@ -791,6 +791,27 @@ route('POST', '/api/staff/bookings', { staff: true }, ctx => {
   // the owner adding a walk-in for a barber → tell that barber (not when barbers add their own)
   if (!ctx.barberId) notifyBarber(out.booking.id, ctx.user.id);
   return out;
+});
+
+/** Salon photo (shown on the salon's card and page). Owner only. Body: { image: "data:image/jpeg;base64,..." } or { image: null } */
+route('GET', '/api/salon-photos/:id', ctx => {
+  const r = db.prepare('SELECT photo, mime FROM salon_photos WHERE salon_id = ?').get(ctx.params.id);
+  if (!r) throw new HttpError(404, 'No photo');
+  return { $raw: Buffer.from(r.photo, 'base64'), type: r.mime, cache: 'public, max-age=31536000, immutable' };
+});
+route('PUT', '/api/owner/salon/photo', { owner: true }, ctx => {
+  const id = ctx.salon.id;
+  if (ctx.body.image == null) {
+    db.prepare('DELETE FROM salon_photos WHERE salon_id = ?').run(id);
+    db.prepare('UPDATE salons SET photo_v = 0 WHERE id = ?').run(id);
+    return { salon: salonOut(getSalon(id)) };
+  }
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(ctx.body.image));
+  if (!m) throw new HttpError(400, 'Please upload a JPG, PNG or WebP image');
+  if (m[2].length * 0.75 > 450 * 1024) throw new HttpError(400, 'Photo is too large');
+  db.prepare('INSERT INTO salon_photos (salon_id, photo, mime) VALUES (?, ?, ?) ON CONFLICT(salon_id) DO UPDATE SET photo = excluded.photo, mime = excluded.mime').run(id, m[2], m[1]);
+  db.prepare('UPDATE salons SET photo_v = ? WHERE id = ?').run(Date.now(), id);
+  return { salon: salonOut(getSalon(id)) };
 });
 
 /** Barber photo: owner for any barber, a barber for themselves. Body: { image: "data:image/jpeg;base64,..." } or { image: null } */

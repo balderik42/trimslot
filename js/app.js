@@ -451,11 +451,12 @@ function salonListHTML() {
   const far = list[0].d != null && list[0].d > 50 && !st.search;
   return head + (far ? `<div class="banner" style="margin:0 0 14px">${ic('pin')}<span>No salons on Kyoo within 50 km yet. Showing the nearest ones.</span></div>` : '') + list.map(({ s, d, r }) => salonCard(s, d, r)).join('');
 }
+const coverImg = s => s.photo ? `;--img:url('${s.photo}')` : '';
 function salonCard(s, d, r) {
   const open = isOpenNow(s); const ns = nextSlot(s);
   const team = barbersOf(s.id);
   return `<article class="salon-card" data-act="go" data-href="#/c/salon/${s.id}">
-    <div class="cover" style="--h:${s.hue}">
+    <div class="cover${s.photo ? ' has-photo' : ''}" style="--h:${s.hue}${coverImg(s)}">
       <span class="tag l ${open ? '' : 'closed'}"><span class="dot"></span>${open ? `Open · till ${shortTime(toMin(s.close))}` : 'Closed now'}</span>
       ${d != null ? `<span class="tag r">${ic('nav', 'xs')} ${kmLabel(d)}</span>` : ''}
       <span class="cover-mono">${esc(initials(s.name))}</span><span class="cover-emoji">${typeEmoji(s.type)}</span>
@@ -480,7 +481,7 @@ function viewSalon(id) {
   const reviews = db.ratings.filter(x => x.salonId === s.id && x.comment).slice(0, 5);
   const cart = cartTotals(s.id);
   return `<div class="screen flush no-tab">
-    <div class="cover detail-cover" style="--h:${s.hue};margin:0 -18px">
+    <div class="cover detail-cover${s.photo ? ' has-photo' : ''}" style="--h:${s.hue};margin:0 -18px${coverImg(s)}">
       <div class="topctl"><button class="icon-btn glass" data-act="back">${ic('back')}</button><button class="icon-btn glass" data-act="share" data-id="${s.id}">${ic('share')}</button></div>
       <span class="cover-mono" style="bottom:56px;left:24px;font-size:64px">${esc(initials(s.name))}</span><span class="cover-emoji">${typeEmoji(s.type)}</span>
     </div>
@@ -916,9 +917,18 @@ function pinSalon(form, lat, lng) {
   form.lat.value = lat; form.lng.value = lng;
   $('#locState').innerHTML = locStateHTML(lat, lng);
 }
+function salonPhotoPicker(s) {
+  const src = st.pendingSalonPhoto !== undefined ? st.pendingSalonPhoto : s?.photo;
+  return `<label class="salon-photo${src ? ' has' : ''}">
+      ${src ? `<img src="${esc(src)}" alt="Salon photo"/>` : `<span class="sp-empty">${ic('camera')}<b>Add a photo of your salon</b><small>The shop front or inside. Customers see it first.</small></span>`}
+      <span class="sp-btn">${ic('camera', 'sm')} ${src ? 'Change photo' : 'Choose photo'}</span>
+      <input type="file" accept="image/*" data-change="pickSalonPhoto" hidden/></label>
+    ${src ? '<button type="button" class="link sp-remove" data-act="removeSalonPhoto">Remove photo</button>' : ''}`;
+}
 function salonForm(s) {
   const v = s || { type: 'men', city: ui.loc?.label && CITIES[ui.loc.label] ? ui.loc.label : DEFAULT_CITY, open: '09:00', close: '21:00', closedDays: [] };
   return `<form data-form="salon">
+    <div class="field"><label>Salon photo <span class="muted">(optional)</span></label><div id="salonPhotoBox">${salonPhotoPicker(s)}</div></div>
     <div class="field"><label>Salon name</label><input class="input" name="name" required maxlength="50" value="${esc(v.name || '')}" placeholder="e.g. Royal Cuts"/></div>
     <div class="grid2">
       <div class="field"><label>Salon for</label><select name="type">${['men', 'women', 'unisex'].map(t => `<option value="${t}" ${v.type === t ? 'selected' : ''}>${typeLabel(t)}</option>`).join('')}</select></div>
@@ -1243,14 +1253,15 @@ function viewNotFound() {
 }
 
 /* ---------------- image helper: square-crop & shrink before upload ---------------- */
-function resizeImage(file, size = 360) {
+function resizeImage(file, size = 360, height = size) {
   return new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith('image/')) return reject(new Error('Please choose an image'));
     const img = new Image(); const url = URL.createObjectURL(file);
     img.onload = () => {
-      const side = Math.min(img.width, img.height);
-      const c = document.createElement('canvas'); c.width = c.height = size;
-      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+      const ratio = size / height;                                   // crop the middle to the wanted shape
+      const sw = Math.min(img.width, img.height * ratio), sh = sw / ratio;
+      const c = document.createElement('canvas'); c.width = size; c.height = height;
+      c.getContext('2d').drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, 0, 0, size, height);
       URL.revokeObjectURL(url);
       resolve(c.toDataURL('image/jpeg', 0.82));
     };
@@ -1301,7 +1312,7 @@ function render() {
   if (path !== lastPath) { window.scrollTo(0, 0); closeSheet(); lastPath = path; }
   if (side === 'c' && page === 'explore' && !ui.askedLoc) { ui.askedLoc = true; saveUI(); A.locate(null, null, true); }
 }
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => { st.pendingSalonPhoto = undefined; render(); });
 async function reload() { await refreshAll(); render(); }
 async function afterLogin(r) {
   setSession(r); auth.mode = null;
@@ -1480,6 +1491,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
     const f = el.closest('form'); const q = [f.name.value, f.address.value, f.area.value, f.city.value].filter(Boolean).join(', ');
     window.open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q || 'salon'), '_blank', 'noopener');
   },
+  removeSalonPhoto: () => { st.pendingSalonPhoto = null; $('#salonPhotoBox').innerHTML = salonPhotoPicker(isOwner() ? staffSalon() : null); },
   toggleAccepting: async () => {
     const s = staffSalon();
     await api('/owner/salon/accepting', { method: 'POST', body: { accepting: s.accepting === false } });
@@ -1570,6 +1582,12 @@ const C = {
   pickPhoto: async el => {
     st.pendingPhoto = await resizeImage(el.files[0]);
     const f = el.closest('form'); $('#photoBox').innerHTML = photoPicker(db.team.find(b => b.id === f.dataset.id) || { name: f.name.value || '?' });
+  },
+  pickSalonPhoto: async el => {
+    const img = await resizeImage(el.files[0], 1200, 675);
+    if (img.length * 0.75 > 450 * 1024) return toast('That photo is too detailed to upload. Please try another one.');
+    st.pendingSalonPhoto = img;
+    $('#salonPhotoBox').innerHTML = salonPhotoPicker(isOwner() ? staffSalon() : null);
   },
   selfPhoto: async el => {
     const img = await resizeImage(el.files[0]);
@@ -1673,9 +1691,15 @@ const F = {
       lat: fd.get('lat'), lng: fd.get('lng'), phone: cleanPhone(fd.get('phone')), open: fd.get('open'), close: fd.get('close'),
       closedDays: fd.getAll('closed').map(Number), about: fd.get('about'),
     };
-    if (isOwner()) { await api('/owner/salon', { method: 'PUT', body }); await reload(); toast('Salon details saved'); }
+    const savePhoto = async () => {
+      if (st.pendingSalonPhoto === undefined) return;
+      await api('/owner/salon/photo', { method: 'PUT', body: { image: st.pendingSalonPhoto } });
+      st.pendingSalonPhoto = undefined;
+    };
+    if (isOwner()) { await api('/owner/salon', { method: 'PUT', body }); await savePhoto(); await reload(); toast('Salon details saved'); }
     else {
       await api('/owner/salon', { method: 'POST', body });
+      try { await savePhoto(); } catch (e) { st.pendingSalonPhoto = undefined; toast('Salon created, but the photo didn’t upload: ' + e.message); }
       setSession({ user: ui.user, ...(await api('/me')) });
       await refreshAll(); st.oTab = 'barbers'; toast('🎉 Salon created! Now add your barbers'); go('#/o/manage');
     }

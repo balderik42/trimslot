@@ -87,6 +87,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS devices (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, key_hash TEXT NOT NULL, pin_hash TEXT NOT NULL,
   fails INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, used_at INTEGER)`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_devices_user ON devices(user_id)');
+/* salon photo: the image sits in its own table so salon lists never load it; photo_v changes the URL when it's replaced */
+addColumn('salons', 'photo_v', 'INTEGER NOT NULL DEFAULT 0');
+db.exec('CREATE TABLE IF NOT EXISTS salon_photos (salon_id TEXT PRIMARY KEY, photo TEXT NOT NULL, mime TEXT NOT NULL)');
 db.exec(`
 CREATE TABLE IF NOT EXISTS barber_services (
   barber_id TEXT NOT NULL REFERENCES barbers(id), service_id TEXT NOT NULL REFERENCES services(id),
