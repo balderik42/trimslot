@@ -1003,7 +1003,7 @@ function viewStaffDashboard() {
     ${running.map(b => `<div class="chair-card">
       <div class="row between"><small class="k">✂️ In the chair${isOwner() ? ` · ${esc(b.barberName)}` : ''}</small><span class="timer ${elapsedMin(b) > b.duration ? 'over' : ''}">${elapsedMin(b)} / ${b.duration} min</span></div>
       <h3>${esc(b.customerName)}</h3><p>${svcNames(b)}</p>
-      ${elapsedMin(b) > b.duration + 45 ? `<p class="over-note">Did you forget to tap Finish? We now count it as ended on time, so next customers aren't told about a delay.</p>`
+      ${elapsedMin(b) > b.duration + 15 ? `<p class="over-note">Did you forget to tap Finish? We now count it as ended on time, so next customers aren't told about a delay.</p>`
         : elapsedMin(b) > b.duration ? `<p class="over-note">Over time by ${elapsedMin(b) - b.duration} min – next customers are told about the delay.</p>` : ''}
       <button class="btn white block mt12" data-act="finishBk" data-id="${b.id}">${ic('check', 'sm')} Mark as finished</button>
     </div>`).join('')}
