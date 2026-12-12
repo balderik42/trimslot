@@ -307,7 +307,7 @@ function route(method, pattern, opts, handler) {
 }
 
 /* ---- config & auth ---- */
-route('GET', '/api/config', () => ({ devOtp: DEV_OTP, demoPhone: DEV_OTP ? '9000000001' : null, vapidKey: push.publicKey, customersOpen: CUSTOMERS_OPEN, inviteBooking: INVITE_BOOKING, holdMinutes: HOLD_MINUTES }));
+route('GET', '/api/config', () => ({ devOtp: DEV_OTP, demoPhone: DEV_OTP ? '9000000001' : null, vapidKey: push.publicKey, customersOpen: CUSTOMERS_OPEN, inviteBooking: INVITE_BOOKING, holdMinutes: HOLD_MINUTES, selfSignup: ALLOW_SELF_SIGNUP }));
 
 const ipHits = new Map();
 route('POST', '/api/auth/otp', async ctx => {
@@ -1449,7 +1449,7 @@ route('POST', '/api/owner/map-link', { auth: true }, async ctx => {
 /* ---- salon owner ---- */
 route('POST', '/api/owner/salon', { auth: true }, ctx => {
   // salons are added by Kyoo (an owner without a salon can't make one) – kept for self sign-up mode
-  if (!ALLOW_SELF_SIGNUP && !isAdmin(ctx.user)) throw new HttpError(403, 'Salons are added by Kyoo. Please contact Kyoo.');
+  if (!ALLOW_SELF_SIGNUP) throw new HttpError(403, 'Salons are added by Kyoo. Please contact Kyoo.');   // Kyoo admins use the dashboard's + Add salon
   // salon accounts sign in with mobile + password; an email (customer) account can't become a salon owner
   if (!ctx.user.phone) throw new HttpError(403, 'Salon owners sign in with their mobile number and password. Please sign out and use "New salon".');
   if (db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(ctx.user.id)) throw new HttpError(400, 'You already have a salon');
