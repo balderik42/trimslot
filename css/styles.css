@@ -585,3 +585,8 @@ a.menu-item { color: inherit; text-decoration: none; }
 .salon-photo:not(.has) { display: flex; align-items: flex-end; justify-content: center; padding-bottom: 14px; }
 .salon-photo:not(.has) .sp-empty { bottom: 40px; }
 .sp-remove { font-size: 13px; color: var(--danger); margin-top: 6px; }
+
+/* walk-in time buttons */
+.wk-times .slot-group h4 { margin-top: 12px; }
+.wk-times > .slots:first-child + .slot-group h4 { margin-top: 12px; }
+.slot.now { grid-column: 1 / -1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
