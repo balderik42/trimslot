@@ -803,47 +803,77 @@ function locationSheet() {
 /* =========================================================
    VIEWS – salon owner & barbers
    ========================================================= */
-const PIN_INPUT = (name, label, extra = '') => `<div class="field"><label>${label}</label><input class="input pin-input" name="${name}" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="${name === 'pin' ? 'current-password' : 'new-password'}" required placeholder="4–6 digits" ${extra}/></div>`;
+/* ---- shop login: password the first time on a phone, then a PIN for that phone ---- */
+const DEVICE_KEY = 'kyoo.device';
+const getDevice = () => { try { return JSON.parse(localStorage.getItem(DEVICE_KEY)) || null; } catch { return null; } };
+const setDevice = d => d ? localStorage.setItem(DEVICE_KEY, JSON.stringify(d)) : localStorage.removeItem(DEVICE_KEY);
+const PIN_INPUT = (name, label, extra = '') => `<div class="field"><label>${label}</label><input class="input pin-input" name="${name}" type="password" inputmode="numeric" pattern="[0-9]*" minlength="4" maxlength="6" autocomplete="off" required placeholder="4–6 digits" ${extra}/></div>`;
+const PW_INPUT = (name, label, isNew = false) => `<div class="field"><label>${label}</label><div class="pw-wrap"><input class="input" name="${name}" type="password" minlength="6" maxlength="64" autocomplete="${isNew ? 'new-password' : 'current-password'}" required placeholder="${isNew ? 'At least 6 characters' : 'Your password'}"/><button type="button" class="pw-eye" data-act="togglePw" aria-label="Show password">👁</button></div></div>`;
 function viewOwnerLogin() {
+  const dev = getDevice();
+  const head = `<div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
+    <div class="brand">${kyooLogo(28, false, true)}<span class="biz">for Business</span></div>`;
+  const demo = cfg.demoPhone ? `<div class="grid2"><button class="btn outline" data-act="demoLogin" data-phone="${cfg.demoPhone}">💈 Demo owner</button><button class="btn outline" data-act="demoLogin" data-barber="1">✂️ Demo barber</button></div><p class="hint center">Demo logins work in test mode only</p>` : '';
+  if (dev && !st.usePassword) return `<div class="screen no-tab">${head}
+    <h1 class="greet mt24">Welcome back${dev.name ? `, <span>${esc(dev.name.split(' ')[0])}</span>` : ''}</h1>
+    <p class="muted mt12">+91 ${esc(dev.phone)} · enter your PIN</p>
+    <div class="card mt24"><form data-form="pinLogin">${PIN_INPUT('pin', 'PIN', 'autofocus')}
+      <button class="btn block mt8" type="submit">Sign in ${ic('right', 'sm')}</button></form>
+      <button class="link block center mt16" data-act="usePassword">Forgot PIN or not you? Sign in with password</button></div>
+    ${demo}</div>`;
   const reg = st.bizTab === 'register';
-  return `<div class="screen no-tab">
-    <div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
-    <div class="brand">${kyooLogo(28, false, true)}<span class="biz">for Business</span></div>
+  return `<div class="screen no-tab">${head}
     <h1 class="greet mt24">Grow your salon with <span>online bookings</span></h1>
-    <p class="muted mt12" style="line-height:1.5">Owners: list your salon for free. Barbers: sign in with your mobile number and the PIN your salon owner gave you.</p>
+    <p class="muted mt12" style="line-height:1.5">Owners: list your salon for free. Barbers: sign in with your mobile number and the password your salon owner gave you. After the first time, you only need your PIN.</p>
     <div class="card mt24">
       <div class="seg"><button class="${reg ? '' : 'on'}" data-act="bizTab" data-t="login">Sign in</button><button class="${reg ? 'on' : ''}" data-act="bizTab" data-t="register">New salon</button></div>
-      ${reg ? `<form data-form="pinRegister" class="mt16">
+      ${reg ? `<form data-form="pwRegister" class="mt16">
         <div class="field"><label>Your name</label><input class="input" name="name" required maxlength="40" autocomplete="name" placeholder="e.g. Rahul Sharma"/></div>
-        <div class="field"><label>Mobile number</label><div class="phone-wrap"><span>+91</span><input name="phone" inputmode="numeric" maxlength="10" autocomplete="tel-national" required placeholder="10-digit mobile"/></div></div>
-        ${PIN_INPUT('newPin', 'Choose a PIN')}${PIN_INPUT('newPin2', 'Type the PIN again')}
-        <p class="hint">You'll sign in with your number and this PIN. Don't use 1234 or your birth year.</p>
+        <div class="field"><label>Mobile number</label><div class="phone-wrap"><span>+91</span><input name="phone" inputmode="numeric" maxlength="10" autocomplete="username" required placeholder="10-digit mobile"/></div></div>
+        ${PW_INPUT('newPw', 'Choose a password', true)}${PW_INPUT('newPw2', 'Type the password again', true)}
+        <p class="hint">Use it the first time on each phone. Then you'll set a short PIN for quick sign-in.</p>
         <button class="btn block mt8" type="submit">Create account ${ic('right', 'sm')}</button>
         <p class="hint center mt8">By continuing you agree to the <a href="/terms" target="_blank">Terms</a> and <a href="/privacy" target="_blank">Privacy Policy</a>.</p>
-      </form>` : `<form data-form="pinLogin" class="mt16">
+      </form>` : `<form data-form="pwLogin" class="mt16">
         <div class="field"><label>Mobile number</label><div class="phone-wrap"><span>+91</span><input name="phone" inputmode="numeric" maxlength="10" autocomplete="username" required placeholder="10-digit mobile"/></div></div>
-        ${PIN_INPUT('pin', 'PIN')}
+        ${PW_INPUT('password', 'Password')}
         <button class="btn block mt8" type="submit">Sign in ${ic('right', 'sm')}</button>
-        <p class="hint center mt8">Forgot your PIN? Barbers: ask your salon owner. Owners: contact Kyoo support.</p>
+        <p class="hint center mt8">Forgot your password? Barbers: ask your salon owner. Owners: contact Kyoo support.</p>
       </form>`}
     </div>
-    ${cfg.demoPhone ? `<div class="grid2"><button class="btn outline" data-act="demoLogin" data-phone="${cfg.demoPhone}">💈 Demo owner</button><button class="btn outline" data-act="demoLogin" data-barber="1">✂️ Demo barber</button></div><p class="hint center">Demo logins work in test mode only</p>` : ''}
+    ${dev ? `<button class="link block center mt16" data-act="usePin">Back to PIN sign-in</button>` : ''}
+    ${demo}</div>`;
+}
+/** After a password sign-in: choose the PIN for this phone. */
+function viewSetPin() {
+  return `<div class="screen no-tab">
+    <div class="brand mt16">${kyooLogo(28, false, true)}<span class="biz">for Business</span></div>
+    <h1 class="greet mt24">Set your <span>PIN</span></h1>
+    <p class="muted mt12" style="line-height:1.5">Next time on this phone, just enter this PIN. No password needed. On another phone you'll use your password once.</p>
+    <div class="card mt24"><form data-form="setPin">${PIN_INPUT('newPin', 'PIN (4–6 digits)', 'autofocus')}${PIN_INPUT('newPin2', 'Type the PIN again')}
+      <button class="btn block mt8" type="submit">Save PIN ${ic('right', 'sm')}</button></form></div>
+    <button class="link block center mt16" data-act="skipPin">Not now</button>
   </div>`;
 }
-function changePinSheet() {
-  return `<h2>Change PIN</h2><p class="sub">You'll stay signed in here. Other phones will need the new PIN.</p>
-  <form data-form="myPin">${PIN_INPUT('currentPin', 'Current PIN')}${PIN_INPUT('newPin', 'New PIN')}${PIN_INPUT('newPin2', 'Type the new PIN again')}
-    <button class="btn block" type="submit">Save new PIN</button></form>`;
+function changePasswordSheet() {
+  return `<h2>Change password</h2><p class="sub">Used the first time on a new phone. Other phones are signed out; your PIN on them still works.</p>
+  <form data-form="myPassword">${PW_INPUT('currentPw', 'Current password')}${PW_INPUT('newPw', 'New password', true)}${PW_INPUT('newPw2', 'Type the new password again', true)}
+    <button class="btn block" type="submit">Save new password</button></form>`;
 }
-function barberPinSheet(b) {
-  return `<h2>${b.hasPin ? 'Reset' : 'Set'} ${esc(b.name.split(' ')[0])}'s PIN</h2><p class="sub">${esc(b.name)} signs in with +91 ${esc(b.phone)} and this PIN. Tell them the PIN in person. ${b.hasPin ? 'Their old PIN stops working and they are signed out.' : ''}</p>
-  <form data-form="barberPin" data-id="${b.id}">${PIN_INPUT('newPin', 'New PIN')}${PIN_INPUT('newPin2', 'Type it again')}
+function changePinSheet() {
+  return `<h2>Change PIN</h2><p class="sub">The PIN for signing in on this phone.</p>
+  <form data-form="setPin" data-sheet="1">${PIN_INPUT('newPin', 'New PIN')}${PIN_INPUT('newPin2', 'Type the new PIN again')}
     <button class="btn block" type="submit">Save PIN</button></form>`;
 }
-function ownerPinSheet(s) {
-  return `<h2>Reset owner's PIN</h2><p class="sub">${esc(s.ownerName || 'The owner')} of ${esc(s.name)} (+91 ${esc(s.ownerPhone)}) will sign in with this PIN. Check it's really them first (call the salon). They are signed out everywhere.</p>
-  <form data-form="adminOwnerPin" data-id="${s.id}">${PIN_INPUT('newPin', 'New PIN')}${PIN_INPUT('newPin2', 'Type it again')}
-    <button class="btn block" type="submit">Reset PIN</button></form>`;
+function barberPwSheet(b) {
+  return `<h2>${b.hasPin ? 'Reset' : 'Set'} ${esc(b.name.split(' ')[0])}'s password</h2><p class="sub">${esc(b.name)} signs in the first time with +91 ${esc(b.phone)} and this password, then sets their own PIN. Tell them the password in person. ${b.hasPin ? 'Their old password and PIN stop working and they are signed out.' : ''}</p>
+  <form data-form="barberPw" data-id="${b.id}">${PW_INPUT('newPw', 'New password', true)}${PW_INPUT('newPw2', 'Type it again', true)}
+    <button class="btn block" type="submit">Save password</button></form>`;
+}
+function ownerPwSheet(s) {
+  return `<h2>Reset owner's password</h2><p class="sub">${esc(s.ownerName || 'The owner')} of ${esc(s.name)} (+91 ${esc(s.ownerPhone)}) will sign in with this password and set a new PIN. Check it's really them first (call the salon). They are signed out everywhere.</p>
+  <form data-form="adminOwnerPw" data-id="${s.id}">${PW_INPUT('newPw', 'New password', true)}${PW_INPUT('newPw2', 'Type it again', true)}
+    <button class="btn block" type="submit">Reset password</button></form>`;
 }
 const pinPair = fd => {
   const pin = String(fd.get('newPin') || '').trim();
@@ -851,6 +881,22 @@ const pinPair = fd => {
   if (pin !== String(fd.get('newPin2') || '').trim()) { toast('The two PINs don’t match'); return null; }
   return pin;
 };
+const pwPair = fd => {
+  const pw = String(fd.get('newPw') || '');
+  if (pw.length < 6) { toast('The password must be at least 6 characters'); return null; }
+  if (pw !== String(fd.get('newPw2') || '')) { toast('The two passwords don’t match'); return null; }
+  return pw;
+};
+async function afterShopLogin(r) {
+  await loadPublic(); await afterLogin(r);   // own salon last: one waiting for approval isn't in the public list
+  const dev = getDevice();
+  if (dev && dev.userId === r.user.id) return goStaffHome(r);
+  go('#/o/setpin'); render();                // first time on this phone (or another person): choose a PIN
+}
+function goStaffHome(r) {
+  st.usePassword = false; st.bizTab = 'login';
+  go(r.role ? '#/o/dashboard' : r.isAdmin ? '#/admin' : '#/o/setup'); render();
+}
 
 function salonForm(s) {
   const v = s || { type: 'men', city: ui.loc?.label && CITIES[ui.loc.label] ? ui.loc.label : DEFAULT_CITY, open: '09:00', close: '21:00', closedDays: [] };
@@ -879,7 +925,7 @@ function salonForm(s) {
 function viewOwnerSetup() {
   return `<div class="screen no-tab">
     <div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button><div><h1>Set up your salon</h1><p class="muted small">Step 1 of 2 · then add barbers & services</p></div></div>
-    <div class="banner" style="margin:0 0 14px">Are you a barber? Ask your salon owner to add your mobile number (+91 ${esc(ui.user.phone)}) to your barber profile and give you a PIN, then sign in again.</div>
+    <div class="banner" style="margin:0 0 14px">Are you a barber? Ask your salon owner to add your mobile number (+91 ${esc(ui.user.phone)}) to your barber profile and give you a password, then sign in again.</div>
     ${ui.isAdmin ? `<button class="btn ghost block" style="margin-bottom:14px" data-act="go" data-href="#/admin">🛡️ Open Kyoo admin</button>` : ''}
     <div class="card">${salonForm(null)}</div>
   </div>`;
@@ -1026,7 +1072,7 @@ function viewAdmin() {
       ? `<button class="btn danger" data-act="adminApprove" data-id="${s.id}" data-v="0">Hide</button>`
       : `<button class="btn" data-act="adminApprove" data-id="${s.id}" data-v="1">${ic('check', 'xs')} Approve</button>`}
       ${s.phone ? `<a class="btn ghost" href="tel:+91${esc(s.phone)}">${ic('phone', 'xs')} Call salon</a>` : ''}
-      ${s.ownerPhone ? `<button class="btn ghost" data-act="adminOwnerPin" data-id="${s.id}">🔑 Reset owner PIN</button>` : ''}</div>
+      ${s.ownerPhone ? `<button class="btn ghost" data-act="adminOwnerPw" data-id="${s.id}">🔑 Reset owner password</button>` : ''}</div>
   </div>`;
   return `<div class="screen no-tab">
     <div class="row between"><h1 class="page-title">Kyoo admin</h1><button class="btn ghost sm" data-act="adminRefresh">Refresh</button></div>
@@ -1082,7 +1128,7 @@ function viewOwnerManage() {
   let body = '';
   if (tab === 'barbers') {
     const list = db.team;
-    body = list.length ? list.map(b => { const r = barberRating(b.id); return `<div class="list-item ${b.active ? '' : 'inactive'}">${barberAvatar(b, 'sm')}<div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.name)}</h4><p class="ellipsis">${b.serviceIds.length}/${svcAll.length} services${b.exp ? ` · ${b.exp} yrs` : ''}</p><p>${r.n ? `⭐ ${r.avg.toFixed(1)} (${r.n})` : 'No ratings yet'} · ${b.phone ? (b.hasPin ? '<span class="ok-text">App login ✓</span>' : '<span class="warn-text">No PIN yet</span>') : '<span class="muted">No login</span>'}</p></div><button class="switch ${b.active ? 'on' : ''}" data-act="toggleBarber" data-id="${b.id}" title="Available for booking"></button><button class="mini-btn" data-act="barberForm" data-id="${b.id}">${ic('edit', 'sm')}</button></div>`; }).join('')
+    body = list.length ? list.map(b => { const r = barberRating(b.id); return `<div class="list-item ${b.active ? '' : 'inactive'}">${barberAvatar(b, 'sm')}<div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.name)}</h4><p class="ellipsis">${b.serviceIds.length}/${svcAll.length} services${b.exp ? ` · ${b.exp} yrs` : ''}</p><p>${r.n ? `⭐ ${r.avg.toFixed(1)} (${r.n})` : 'No ratings yet'} · ${b.phone ? (b.hasPin ? '<span class="ok-text">App login ✓</span>' : '<span class="warn-text">No password yet</span>') : '<span class="muted">No login</span>'}</p></div><button class="switch ${b.active ? 'on' : ''}" data-act="toggleBarber" data-id="${b.id}" title="Available for booking"></button><button class="mini-btn" data-act="barberForm" data-id="${b.id}">${ic('edit', 'sm')}</button></div>`; }).join('')
       : `<div class="empty"><div class="e">💇‍♂️</div><h3>No barbers yet</h3><p>Add your team so customers can pick their favourite.</p><button class="btn mt16" data-act="barberForm">${ic('plus', 'sm')} Add barber</button></div>`;
   } else if (tab === 'services') {
     const cats = [...new Set(svcAll.map(v => v.category))];
@@ -1119,8 +1165,8 @@ function barberFormSheet(b) {
       <div class="field"><label>Speciality</label><input class="input" name="specialty" maxlength="40" value="${esc(b?.specialty || '')}" placeholder="e.g. Fades"/></div>
       <div class="field"><label>Experience (yrs)</label><input class="input" name="exp" type="number" min="0" max="60" value="${b?.exp ?? ''}" placeholder="5"/></div>
     </div>
-    <div class="field"><label>Barber's mobile (for their app login)</label><div class="phone-wrap"><span>+91</span><input name="phone" inputmode="numeric" maxlength="10" value="${esc(b?.phone || '')}" placeholder="Optional"/></div><div class="hint">They sign in under “I own or work at a salon” with this number and a PIN you set, and see only their own bookings & sales.</div>
-      ${b?.phone ? `<button type="button" class="btn ghost block mt8" data-act="barberPin" data-id="${b.id}">🔑 ${b.hasPin ? 'Reset PIN' : 'Set PIN for app login'}</button>` : ''}</div>
+    <div class="field"><label>Barber's mobile (for their app login)</label><div class="phone-wrap"><span>+91</span><input name="phone" inputmode="numeric" maxlength="10" value="${esc(b?.phone || '')}" placeholder="Optional"/></div><div class="hint">They sign in under “I own or work at a salon” with this number and a password you set (then their own PIN), and see only their own bookings & sales.</div>
+      ${b?.phone ? `<button type="button" class="btn ghost block mt8" data-act="barberPw" data-id="${b.id}">🔑 ${b.hasPin ? 'Reset password' : 'Set password for app login'}</button>` : ''}</div>
     <div class="field"><label class="row between">Services this barber does <button type="button" class="link" style="font-size:12px" data-act="toggleAllChecks">Select all</button></label>
       <div class="check-list">${svcs.map(v => `<label class="check"><input type="checkbox" name="serviceIds" value="${v.id}" ${on(v.id) ? 'checked' : ''}/><span>${esc(v.name)}</span><small>${inr(v.price)}</small></label>`).join('') || '<p class="hint">Add services first – you can assign them here later.</p>'}</div></div>
     <button class="btn block" type="submit">${b ? 'Save' : 'Add barber'}</button>
@@ -1158,7 +1204,8 @@ function viewStaffProfile() {
     </div>
     <div class="card" style="padding:4px 16px">
       ${me ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>${alertsMenuItem()}` : ''}
-      <button class="menu-item" data-act="changePin"><span class="mi">🔑</span><span class="grow">Change PIN</span>${ic('right', 'sm')}</button>
+      <button class="menu-item" data-act="changePin"><span class="mi">🔢</span><span class="grow">Change PIN</span>${ic('right', 'sm')}</button>
+      <button class="menu-item" data-act="changePassword"><span class="mi">🔑</span><span class="grow">Change password</span>${ic('right', 'sm')}</button>
       ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Kyoo admin</span>${ic('right', 'sm')}</button>` : ''}
       ${cfg.customersOpen ? `<button class="menu-item" data-act="go" data-href="#/c/salon/${s.id}" data-mode-switch="customer"><span class="mi">👀</span><span class="grow">See salon as a customer</span>${ic('right', 'sm')}</button>
       <button class="menu-item" data-act="setMode" data-mode="customer"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Switch to customer app</span>${ic('right', 'sm')}</button>` : ''}
@@ -1216,6 +1263,7 @@ function render() {
   } else if (side === 'o') {
     if (ui.mode !== 'owner') { ui.mode = 'owner'; saveUI(); }
     if (!ui.user) { if (page !== 'login') return go('#/o/login'); html = viewOwnerLogin(); }
+    else if (page === 'setpin') html = viewSetPin();
     else if (!ui.role || !staffSalon()) { if (page !== 'setup') return go('#/o/setup'); html = viewOwnerSetup(); }
     else {
       const v = { dashboard: viewStaffDashboard, sales: viewSales, profile: viewStaffProfile, ...(isOwner() ? { manage: viewOwnerManage } : {}) }[page];
@@ -1375,8 +1423,18 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   ownerLogout: async () => { await logout(); go('#/o/login'); },
   bizTab: el => { st.bizTab = el.dataset.t; render(); },
   changePin: () => openSheet(changePinSheet()),
-  barberPin: el => openSheet(barberPinSheet(db.team.find(b => b.id === el.dataset.id))),
-  adminOwnerPin: el => openSheet(ownerPinSheet(adminData.salons.find(s => s.id === el.dataset.id))),
+  changePassword: () => openSheet(changePasswordSheet()),
+  barberPw: el => openSheet(barberPwSheet(db.team.find(b => b.id === el.dataset.id))),
+  adminOwnerPw: el => openSheet(ownerPwSheet(adminData.salons.find(s => s.id === el.dataset.id))),
+  usePassword: async () => {
+    // "forgot PIN / not you": turn PIN sign-in off on this phone and show the password form
+    const d = getDevice(); setDevice(null);
+    if (d) api('/auth/device/forget', { method: 'POST', body: { deviceId: d.id, deviceKey: d.key } }).catch(() => {});
+    st.usePassword = true; st.bizTab = 'login'; render();
+  },
+  usePin: () => { st.usePassword = false; render(); },
+  skipPin: () => goStaffHome({ role: ui.role, isAdmin: ui.isAdmin }),
+  togglePw: el => { const i = el.previousElementSibling; i.type = i.type === 'password' ? 'text' : 'password'; },
   salonLocate: el => {
     if (!navigator.geolocation) return toast('Location not supported');
     toast('Getting location…');
@@ -1490,37 +1548,56 @@ const C = {
    Forms
    ========================================================= */
 const F = {
-  pinLogin: async (f, fd) => {
+  pwLogin: async (f, fd) => {
     const phone = cleanPhone(fd.get('phone'));
     if (!validPhone(phone)) return toast('Enter a valid 10-digit mobile number');
-    const r = await api('/auth/pin', { method: 'POST', body: { phone, pin: String(fd.get('pin') || '').trim() } });
-    await loadPublic(); await afterLogin(r);   // own salon last: one waiting for approval isn't in the public list
-    go(r.role ? '#/o/dashboard' : r.isAdmin ? '#/admin' : '#/o/setup'); render();
-    toast(isBarber() ? `Signed in as ${ui.user.name || 'barber'}` : 'Signed in');
+    const r = await api('/auth/password', { method: 'POST', body: { phone, password: String(fd.get('password') || '') } });
+    await afterShopLogin(r);
   },
-  pinRegister: async (f, fd) => {
+  pwRegister: async (f, fd) => {
     const name = String(fd.get('name') || '').trim(), phone = cleanPhone(fd.get('phone'));
     if (name.length < 2) return toast('Please enter your name');
     if (!validPhone(phone)) return toast('Enter a valid 10-digit mobile number');
-    const pin = pinPair(fd); if (!pin) return;
-    const r = await api('/auth/register', { method: 'POST', body: { name, phone, pin } });
-    await afterLogin(r); go('#/o/setup'); render(); toast('Account created. Now add your salon.');
+    const password = pwPair(fd); if (!password) return;
+    const r = await api('/auth/register', { method: 'POST', body: { name, phone, password } });
+    await afterShopLogin(r); toast('Account created');
   },
-  myPin: async (f, fd) => {
-    const pin = pinPair(fd); if (!pin) return;
-    await api('/me/pin', { method: 'POST', body: { currentPin: String(fd.get('currentPin') || '').trim(), pin } });
-    closeSheet(); toast('PIN changed');
+  pinLogin: async (f, fd) => {
+    const d = getDevice(); if (!d) { st.usePassword = true; return render(); }
+    try {
+      const r = await api('/auth/pin', { method: 'POST', body: { deviceId: d.id, deviceKey: d.key, pin: String(fd.get('pin') || '').trim() } });
+      await loadPublic(); await afterLogin(r); goStaffHome(r);
+      toast(isBarber() ? `Signed in as ${ui.user.name || 'barber'}` : 'Signed in');
+    } catch (e) {
+      if (e.status === 401) { setDevice(null); st.usePassword = true; render(); }   // PIN turned off on the server: password needed
+      f.pin.value = ''; throw e;
+    }
   },
-  barberPin: async (f, fd) => {
+  setPin: async (f, fd) => {
     const pin = pinPair(fd); if (!pin) return;
-    await api(`/owner/barbers/${f.dataset.id}/pin`, { method: 'POST', body: { pin } });
-    closeSheet(); await reload(); toast('PIN saved. Tell the barber in person.');
+    const old = getDevice();
+    const r = await api('/auth/device', { method: 'POST', body: { pin, deviceId: old && old.userId === ui.user.id ? old.id : undefined } });
+    setDevice({ id: r.deviceId, key: r.deviceKey, userId: ui.user.id, phone: ui.user.phone, name: ui.user.name || '' });
+    if (f.dataset.sheet) { closeSheet(); toast('PIN changed'); return; }
+    toast('PIN saved. Next time just enter your PIN.');
+    goStaffHome({ role: ui.role, isAdmin: ui.isAdmin });
   },
-  adminOwnerPin: async (f, fd) => {
-    const pin = pinPair(fd); if (!pin) return;
-    await api(`/admin/salons/${f.dataset.id}/owner-pin`, { method: 'POST', body: { pin } });
-    closeSheet(); toast('Owner PIN reset');
+  myPassword: async (f, fd) => {
+    const password = pwPair(fd); if (!password) return;
+    await api('/me/password', { method: 'POST', body: { currentPassword: String(fd.get('currentPw') || ''), password } });
+    closeSheet(); toast('Password changed');
   },
+  barberPw: async (f, fd) => {
+    const password = pwPair(fd); if (!password) return;
+    await api(`/owner/barbers/${f.dataset.id}/password`, { method: 'POST', body: { password } });
+    closeSheet(); await reload(); toast('Password saved. Tell the barber in person.');
+  },
+  adminOwnerPw: async (f, fd) => {
+    const password = pwPair(fd); if (!password) return;
+    await api(`/admin/salons/${f.dataset.id}/owner-password`, { method: 'POST', body: { password } });
+    closeSheet(); toast('Owner password reset');
+  },
+
   otpRequest: async (f, fd) => {
     const phone = cleanPhone(fd.get('phone')); const name = String(fd.get('name') ?? '').trim();
     if (auth.askName && name.length < 2) return toast('Please enter your name');

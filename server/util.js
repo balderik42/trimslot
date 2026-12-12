@@ -43,19 +43,19 @@ class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-/* PINs for shop login: salted scrypt hashes, never the PIN itself */
-function hashPin(pin) {
+/* Passwords and PINs for shop login: salted scrypt hashes, never the secret itself */
+function hashSecret(secret) {
   const salt = crypto.randomBytes(16);
-  return 'scrypt$' + salt.toString('base64') + '$' + crypto.scryptSync(String(pin), salt, 32).toString('base64');
+  return 'scrypt$' + salt.toString('base64') + '$' + crypto.scryptSync(String(secret), salt, 32).toString('base64');
 }
-const DUMMY_PIN_HASH = hashPin('000000');
-/** True if pin matches the stored hash. With no hash it still does the same work, so timing doesn't show which numbers exist. */
-function pinMatches(pin, stored) {
-  const [kind, salt, hash] = String(stored || DUMMY_PIN_HASH).split('$');
+const DUMMY_HASH = hashSecret('not-a-real-secret');
+/** True if the secret matches the stored hash. With no hash it still does the same work, so timing doesn't show which numbers exist. */
+function secretMatches(secret, stored) {
+  const [kind, salt, hash] = String(stored || DUMMY_HASH).split('$');
   if (kind !== 'scrypt' || !salt || !hash) return false;
   const want = Buffer.from(hash, 'base64');
-  const ok = crypto.timingSafeEqual(crypto.scryptSync(String(pin), Buffer.from(salt, 'base64'), want.length), want);
+  const ok = crypto.timingSafeEqual(crypto.scryptSync(String(secret), Buffer.from(salt, 'base64'), want.length), want);
   return ok && !!stored;
 }
 
-module.exports = { hashPin, pinMatches, SLOT_STEP, BOOK_DAYS, pad, newId, sha256, istNow, istAt, timeLabel, addDays, dayOfWeek, toMin, isValidDate, isValidTime, isValidPhone, cleanPhone, hashHue, mulberry32, bookingCode, HttpError };
+module.exports = { hashSecret, secretMatches, SLOT_STEP, BOOK_DAYS, pad, newId, sha256, istNow, istAt, timeLabel, addDays, dayOfWeek, toMin, isValidDate, isValidTime, isValidPhone, cleanPhone, hashHue, mulberry32, bookingCode, HttpError };
