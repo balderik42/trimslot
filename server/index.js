@@ -27,6 +27,10 @@ const DEV_OTP = PROVIDER === 'console' && !PROD;   // show OTP in the app while 
 const SECRET = getSecret();
 const ROOT = path.join(__dirname, '..');
 const SESSION_DAYS = 60;
+/* Phase 1 (shops only): CUSTOMERS_OPEN=0 closes customer sign-in (OTP SMS) and online booking until Phase 2.
+   Default: closed in production, open while developing. */
+const CUSTOMERS_OPEN = process.env.CUSTOMERS_OPEN != null ? process.env.CUSTOMERS_OPEN === '1' : !PROD;
+const CUSTOMERS_CLOSED_MSG = 'Kyoo opens for customers soon. Salons are joining now.';
 const OTP_TTL = 5 * 60 * 1000, OTP_RESEND = 30 * 1000, OTP_MAX_PER_HOUR = 5, OTP_MAX_ATTEMPTS = 5;
 /* Behind Nginx/Caddy/Render/Railway every request comes from the proxy. TRUST_PROXY = how many proxies sit in front
    of the app (usually 1); the visitor's address is then read from X-Forwarded-For, counting from the right so a
@@ -59,7 +63,7 @@ const salonOut = r => r && ({
   lat: r.lat, lng: r.lng, phone: r.phone, open: r.open, close: r.close, closedDays: JSON.parse(r.closed_days),
   hue: r.hue, about: r.about, accepting: !!r.accepting, approved: !!r.approved, createdAt: r.created_at,
 });
-const BARBER_COLS = 'id, salon_id, name, specialty, exp, active, phone, photo_v';
+const BARBER_COLS = 'id, salon_id, name, specialty, exp, active, phone, photo_v, (pin_hash IS NOT NULL) AS has_pin';
 const barberServiceMap = () => {
   const m = {};
   for (const r of db.prepare('SELECT barber_id, service_id FROM barber_services').all()) (m[r.barber_id] ||= []).push(r.service_id);
@@ -69,7 +73,7 @@ const barberOut = (r, svcMap, withPhone = false) => ({
   id: r.id, salonId: r.salon_id, name: r.name, specialty: r.specialty, exp: r.exp, active: !!r.active,
   photo: r.photo_v ? `/api/photos/${r.id}?v=${r.photo_v}` : null,
   serviceIds: (svcMap || barberServiceMap())[r.id] || [],
-  ...(withPhone ? { phone: r.phone || '' } : {}),
+  ...(withPhone ? { phone: r.phone || '', hasPin: !!r.has_pin } : {}),
 });
 const serviceOut = r => ({ id: r.id, salonId: r.salon_id, name: r.name, category: r.category, duration: r.duration, price: r.price });
 const bookingOut = r => {
@@ -242,10 +246,11 @@ function route(method, pattern, opts, handler) {
 }
 
 /* ---- config & auth ---- */
-route('GET', '/api/config', () => ({ devOtp: DEV_OTP, demoPhone: DEV_OTP ? '9000000001' : null, vapidKey: push.publicKey }));
+route('GET', '/api/config', () => ({ devOtp: DEV_OTP, demoPhone: DEV_OTP ? '9000000001' : null, vapidKey: push.publicKey, customersOpen: CUSTOMERS_OPEN }));
 
 const ipHits = new Map();
 route('POST', '/api/auth/otp', async ctx => {
+  if (!CUSTOMERS_OPEN) throw new HttpError(403, CUSTOMERS_CLOSED_MSG);   // no SMS spend in Phase 1; shops use PIN login
   const phone = phoneOf(ctx.body.phone);
   const now = Date.now();
   const ip = ipHits.get(ctx.ip) || { start: now, n: 0 };
@@ -320,6 +325,103 @@ route('POST', '/api/auth/demo', ctx => {
     db.prepare('UPDATE barbers SET phone = ? WHERE id = ?').run(DEMO_BARBER, b.id);
   }
   return signIn(DEMO_BARBER, '');
+});
+
+/* ---------------- PIN login for salon owners and barbers (Phase 1: no SMS) ----------------
+   - Owners register themselves (name + mobile + PIN); their salon still waits for admin approval before it is listed.
+   - Owners set and reset their barbers' PINs. The admin resets owners' PINs. Anyone signed in can change their own.
+   - 5 wrong PINs for a number → locked 15 minutes; 40 PIN attempts an hour per IP address.
+   - PINs are 4–6 digits, stored as salted scrypt hashes. Easy ones (1111, 1234…) are refused. */
+const PIN_MAX_FAILS = 5, PIN_LOCK_MS = 15 * 60e3, PIN_IP_PER_HOUR = 40;
+const WEAK_PINS = new Set(['1234', '12345', '123456', '4321', '54321', '654321', '1212', '121212', '2580', '0123', '012345', '1122', '112233']);
+function pinOf(v, field = 'PIN') {
+  const pin = String(v ?? '').trim();
+  if (!/^\d{4,6}$/.test(pin)) throw new HttpError(400, `Your ${field} must be 4 to 6 digits`);
+  if (/^(\d)\1+$/.test(pin) || WEAK_PINS.has(pin)) throw new HttpError(400, `That ${field} is too easy to guess. Please choose another.`);
+  return pin;
+}
+const { hashPin, pinMatches } = U;
+/** Signs a number out on every device (after its PIN is reset, or when a barber is removed). */
+function endSessionsOf(phone, keepTokenHash = '') {
+  const u = db.prepare('SELECT id FROM users WHERE phone = ?').get(phone);
+  if (u) db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(u.id, keepTokenHash);
+}
+const pinIpHits = new Map();
+function pinIpCheck(ip) {
+  const now = Date.now(), h = pinIpHits.get(ip) || { start: now, n: 0 };
+  if (now - h.start > 3600e3) { h.start = now; h.n = 0; }
+  if (++h.n > PIN_IP_PER_HOUR) throw new HttpError(429, 'Too many attempts. Please try again later.');
+  pinIpHits.set(ip, h);
+}
+
+route('POST', '/api/auth/pin', ctx => {
+  pinIpCheck(ctx.ip);
+  const phone = phoneOf(ctx.body.phone);
+  const pin = String(ctx.body.pin ?? '').trim();
+  const now = Date.now();
+  const t = db.prepare('SELECT * FROM pin_tries WHERE phone = ?').get(phone);
+  if (t && t.locked_until > now) throw new HttpError(429, `Too many wrong PINs. Try again in ${Math.ceil((t.locked_until - now) / 60e3)} min, or ask ${'your salon owner (barbers) or Kyoo support (owners)'} to reset it.`);
+  const user = db.prepare('SELECT pin_hash FROM users WHERE phone = ?').get(phone);
+  const barbers = db.prepare('SELECT pin_hash FROM barbers WHERE phone = ? AND deleted = 0 AND pin_hash IS NOT NULL').all(phone);
+  const ok = /^\d{4,6}$/.test(pin) && (pinMatches(pin, user?.pin_hash) || barbers.some(b => pinMatches(pin, b.pin_hash)));
+  if (!ok) {
+    const fails = (t?.fails || 0) + 1;      // a lock that has run out was stored with fails = 0
+    const lock = fails >= PIN_MAX_FAILS ? now + PIN_LOCK_MS : 0;
+    db.prepare(`INSERT INTO pin_tries (phone, fails, locked_until) VALUES (?, ?, ?)
+                ON CONFLICT(phone) DO UPDATE SET fails = excluded.fails, locked_until = excluded.locked_until`).run(phone, lock ? 0 : fails, lock);
+    throw new HttpError(lock ? 429 : 400, lock ? 'Too many wrong PINs. Locked for 15 minutes.' : 'Wrong mobile number or PIN');
+  }
+  db.prepare('DELETE FROM pin_tries WHERE phone = ?').run(phone);
+  return signIn(phone, '');
+});
+
+route('POST', '/api/auth/register', ctx => {
+  pinIpCheck(ctx.ip);
+  const name = str(ctx.body.name, { field: 'your name', min: 2, max: 40 });
+  const phone = phoneOf(ctx.body.phone);
+  const pin = pinOf(ctx.body.pin);
+  // admin numbers never self-register (someone could claim the admin's number first): use scripts/set-pin.js on the server
+  if (ADMIN_PHONES.has(phone)) throw new HttpError(400, 'This number already has a Kyoo account. Sign in with your PIN, or ask Kyoo support to set one.');
+  if (db.prepare('SELECT 1 FROM users WHERE phone = ?').get(phone)) throw new HttpError(400, 'This number already has a Kyoo account. Sign in with your PIN, or ask Kyoo support to set one.');
+  if (db.prepare('SELECT 1 FROM barbers WHERE phone = ? AND deleted = 0').get(phone)) throw new HttpError(400, 'This number is a barber at a salon on Kyoo. Ask your salon owner for your PIN.');
+  db.prepare('INSERT INTO users (id, phone, name, created_at, pin_hash) VALUES (?, ?, ?, ?, ?)').run(U.newId('u'), phone, name, Date.now(), hashPin(pin));
+  return signIn(phone, name);
+});
+
+/** Change my own PIN (owner or admin; a barber changes the PIN their owner gave them). */
+route('POST', '/api/me/pin', { auth: true }, ctx => {
+  const u = ctx.user, pin = pinOf(ctx.body.pin, 'new PIN');
+  const r = rolesOf(u);
+  const mine = db.prepare('SELECT pin_hash FROM users WHERE id = ?').get(u.id).pin_hash;
+  const barber = r.role === 'barber' ? db.prepare('SELECT pin_hash FROM barbers WHERE id = ?').get(r.barberId) : null;
+  const current = mine || barber?.pin_hash;
+  if (current && !pinMatches(String(ctx.body.currentPin ?? ''), current)) throw new HttpError(400, 'Your current PIN is wrong');
+  if (r.role === 'barber' && !mine) db.prepare('UPDATE barbers SET pin_hash = ? WHERE id = ?').run(hashPin(pin), r.barberId);
+  else db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(hashPin(pin), u.id);
+  endSessionsOf(u.phone, ctx.tokenHash);   // other devices sign in again with the new PIN
+  return { ok: true };
+});
+
+/** Owner sets or resets a barber's PIN (the barber must have a mobile number on their profile). */
+route('POST', '/api/owner/barbers/:id/pin', { owner: true }, ctx => {
+  const b = ownedBarber(ctx);
+  if (!b.phone) throw new HttpError(400, 'Add the barber’s mobile number first');
+  db.prepare('UPDATE barbers SET pin_hash = ? WHERE id = ?').run(hashPin(pinOf(ctx.body.pin)), b.id);
+  db.prepare('DELETE FROM pin_tries WHERE phone = ?').run(b.phone);
+  endSessionsOf(b.phone);
+  return { barber: teamMember(b.id) };
+});
+
+/** Admin resets a salon owner's PIN (owner forgot it). */
+route('POST', '/api/admin/salons/:id/owner-pin', { auth: true }, ctx => {
+  requireAdmin(ctx);
+  const s = getSalon(ctx.params.id);
+  const owner = s?.owner_id && db.prepare('SELECT id, phone FROM users WHERE id = ?').get(s.owner_id);
+  if (!owner) throw new HttpError(404, 'Salon owner not found');
+  db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(hashPin(pinOf(ctx.body.pin)), owner.id);
+  db.prepare('DELETE FROM pin_tries WHERE phone = ?').run(owner.phone);
+  endSessionsOf(owner.phone);
+  return { ok: true };
 });
 
 route('POST', '/api/auth/logout', { auth: true }, ctx => { db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(ctx.tokenHash); return { ok: true }; });
@@ -460,6 +562,7 @@ route('GET', '/api/my/bookings', { auth: true }, ctx => ({
 }));
 
 route('POST', '/api/bookings', { auth: true }, ctx => {
+  if (!CUSTOMERS_OPEN) throw new HttpError(403, CUSTOMERS_CLOSED_MSG);
   const b = ctx.body;
   const salon = getSalon(String(b.salonId || ''));
   if (!salon) throw new HttpError(404, 'Salon not found');
@@ -683,7 +786,7 @@ function ownedBarber(ctx) {
 }
 function barberInput(ctx, prev = {}) {
   const body = ctx.body;
-  const exp = body.exp === undefined ? prev.exp : body.exp === null || body.exp === '' ? null : int(body.exp, { field: 'experience', max: 60 });
+  const exp = body.exp === undefined ? (prev.exp ?? null) : body.exp === null || body.exp === '' ? null : int(body.exp, { field: 'experience', max: 60 });
   let phone = prev.phone || null;
   if (body.phone !== undefined) {
     phone = body.phone ? phoneOf(body.phone, 'a valid 10-digit mobile number for the barber (or leave it empty)') : null;
@@ -695,7 +798,7 @@ function barberInput(ctx, prev = {}) {
   }
   return {
     name: body.name === undefined ? prev.name : str(body.name, { field: 'a name', min: 2, max: 40 }),
-    specialty: body.specialty === undefined ? prev.specialty : str(body.specialty, { field: 'speciality', max: 40, required: false }),
+    specialty: body.specialty === undefined ? (prev.specialty ?? '') : str(body.specialty, { field: 'speciality', max: 40, required: false }),
     exp: exp ?? null, phone,
     active: body.active === undefined ? prev.active ?? 1 : body.active ? 1 : 0,
   };
@@ -721,6 +824,7 @@ route('PUT', '/api/owner/barbers/:id', { owner: true }, ctx => {
   const prev = ownedBarber(ctx); const d = barberInput(ctx, prev);
   tx(() => {
     db.prepare('UPDATE barbers SET name = ?, specialty = ?, exp = ?, phone = ?, active = ? WHERE id = ?').run(d.name, d.specialty, d.exp, d.phone, d.active, prev.id);
+    if ((d.phone || null) !== (prev.phone || null)) db.prepare('UPDATE barbers SET pin_hash = NULL WHERE id = ?').run(prev.id);   // new number = new PIN
     setBarberServices(prev.id, ctx.salon.id, ctx.body.serviceIds);
   });
   return { barber: teamMember(prev.id) };
@@ -731,7 +835,8 @@ route('DELETE', '/api/owner/barbers/:id', { owner: true }, ctx => {
   const upcoming = db.prepare(`SELECT COUNT(*) c FROM bookings WHERE barber_id = ? AND status = 'confirmed' AND (date > ? OR (date = ? AND start + duration > ?))`)
     .get(b.id, n.date, n.date, n.min).c;
   if (upcoming) { db.prepare('UPDATE barbers SET active = 0 WHERE id = ?').run(b.id); return { deactivated: true, upcoming }; }
-  db.prepare('UPDATE barbers SET deleted = 1, active = 0, phone = NULL WHERE id = ?').run(b.id);
+  db.prepare('UPDATE barbers SET deleted = 1, active = 0, phone = NULL, pin_hash = NULL WHERE id = ?').run(b.id);
+  if (b.phone) endSessionsOf(b.phone);     // a removed barber is signed out everywhere
   return { deleted: true };
 });
 

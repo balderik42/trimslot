@@ -546,3 +546,12 @@ a.menu-item { color: inherit; text-decoration: none; }
 .home-logo .logo, .t-logo .logo { display: block; width: auto; }
 .home-loc { margin-bottom: 16px; }
 .t-logo { flex-shrink: 0; margin-top: 2px; }
+
+/* ---------- shop login by PIN (Phase 1) ---------- */
+.card .seg { background: var(--bg); box-shadow: none; margin-bottom: 0; }
+.pin-input { letter-spacing: 6px; font-size: 20px; font-weight: 800; }
+.pin-input::placeholder { letter-spacing: 0; font-size: 15px; font-weight: 500; }
+.warn-text { color: var(--warn); font-weight: 700; white-space: nowrap; }
+.role-card.soon { background: #161616; color: #fff; border: 1px dashed #3F3F46; cursor: default; }
+.role-card.soon p { color: #A1A1AA; }
+.role-card.soon .ic { background: rgba(188,250,17,.14); }

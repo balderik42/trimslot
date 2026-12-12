@@ -74,6 +74,11 @@ addColumn('users', 'remind_daybefore', 'INTEGER NOT NULL DEFAULT 1');  // evenin
 addColumn('users', 'rebook_weeks', 'INTEGER NOT NULL DEFAULT 2');      // "time to book again" N weeks after a visit; 0 = off
 addColumn('bookings', 'daybefore_at', 'INTEGER');
 addColumn('bookings', 'rebook_at', 'INTEGER');
+/* Phase 1 shop login: mobile number + PIN (no SMS). Owners' and admins' PINs are on users, barbers' PINs on barbers
+   (set by their owner). Stored as scrypt hashes, never as the PIN itself. */
+addColumn('users', 'pin_hash', 'TEXT');
+addColumn('barbers', 'pin_hash', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS pin_tries (phone TEXT PRIMARY KEY, fails INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0)`);
 db.exec(`
 CREATE TABLE IF NOT EXISTS barber_services (
   barber_id TEXT NOT NULL REFERENCES barbers(id), service_id TEXT NOT NULL REFERENCES services(id),
