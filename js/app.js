@@ -991,16 +991,17 @@ function offRow(g, date) {
 const to = { kind: 'leave' };
 function timeOffHTML() {
   const s = staffSalon();
-  const dates = Array.from({ length: 31 }, (_, i) => addDays(todayKey(), i));
-  const dateSel = (name, val) => `<select name="${name}">${dates.map(k => `<option value="${k}" ${k === val ? 'selected' : ''}>${dateLabel(k)}</option>`).join('')}</select>`;
+  const maxDay = addDays(todayKey(), 60);
+  const from = calField('toFrom', { name: 'date', value: calState.toFrom?.value || (st.oDate < todayKey() ? todayKey() : st.oDate), min: todayKey(), max: maxDay });
+  const fromVal = calState.toFrom.value;
   const time = (name, label, val) => `<div class="field"><label>${label}</label><input class="input" type="time" step="900" name="${name}" value="${val}" required/></div>`;
   const team = isOwner() ? db.team.filter(b => b.active) : [];
   const mine = (db.timeOff || []).filter(g => isBarber() || st.oBarber === 'all' || g.barberId === st.oBarber);
   return `<form data-form="timeOff">
     ${isOwner() ? `<div class="field"><label>Barber</label><select name="barberId">${team.map(b => `<option value="${b.id}" ${b.id === (to.barberId || (st.oBarber !== 'all' ? st.oBarber : '')) ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>` : ''}
     <div class="field"><label>What</label><div class="check-chips">${TO_KINDS.map(([k, e, l]) => `<button type="button" class="chip ${to.kind === k ? 'on' : ''}" data-act="toKind" data-k="${k}">${e} ${l}</button>`).join('')}</div></div>
-    ${to.kind === 'leave' ? `<div class="grid2"><div class="field"><label>From</label>${dateSel('date', st.oDate)}</div><div class="field"><label>Until</label>${dateSel('toDate', st.oDate)}</div></div>`
-      : `<div class="field"><label>Date</label>${dateSel('date', st.oDate)}</div>`}
+    ${to.kind === 'leave' ? `<div class="field"><label>From</label>${from}</div><div class="field"><label>Until</label>${calField('toUntil', { name: 'toDate', value: calState.toUntil?.value >= fromVal && calState.toUntil.value <= addDays(fromVal, 30) ? calState.toUntil.value : fromVal, min: fromVal, max: addDays(fromVal, 30) })}</div>`
+      : `<div class="field"><label>Date</label>${from}</div>`}
     ${to.kind === 'block' ? `<div class="grid2">${time('from', 'From', '14:00')}${time('to', 'To', '15:00')}</div>`
       : to.kind === 'shift' ? `<div class="grid2">${time('from', 'Works from', s.open)}${time('to', 'Until', '14:00')}</div>`
       : to.kind === 'early' ? time('from', 'Leaving at', '18:00')
@@ -1026,6 +1027,50 @@ function upcomingHTML(list) {
   }).join('');
   return blocks || `<div class="empty"><div class="e">🗓️</div><h3>No upcoming bookings</h3><p>New bookings will show here.</p></div>`;
 }
+
+/* ---- calendar date picker (tap the date → a month calendar opens under it) ----
+   calField(key, { name, value, min, max, closedDays, onPick }) – onPick: name of a CAL_PICK handler, called with the new date */
+const calState = {};
+const CAL_PICK = {
+  wkDate: v => { wk.date = v; wk.start = null; rerenderWalkin(); },
+  toFrom: v => { const u = calState.toUntil; if (!u) return; u.min = v; u.max = addDays(v, 30); if (u.value < v || u.value > u.max) u.value = v; u.month = u.value.slice(0, 7); rerenderCal('toUntil'); },
+  toUntil: () => {},
+};
+const WEEK = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+function calField(key, o) {
+  const prev = calState[key];
+  calState[key] = { month: o.value.slice(0, 7), open: false, ...prev, ...o };   // the caller passes the current value
+  return `<div class="cal" id="cal-${key}">${calHTML(key)}</div>`;
+}
+function calHTML(key) {
+  const c = calState[key]; const today = todayKey();
+  const label = c.value === today ? `Today · ${shortDate(c.value)}` : c.value === addDays(today, 1) ? `Tomorrow · ${shortDate(c.value)}` : dateLabel(c.value);
+  const head = `<input type="hidden" name="${c.name}" value="${c.value}"/>
+    <button type="button" class="cal-btn ${c.open ? 'open' : ''}" data-act="calToggle" data-k="${key}">${ic('cal', 'sm')}<span class="grow">${label}</span>${ic('down', 'sm')}</button>`;
+  if (!c.open) return head;
+  const [y, m] = c.month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1), days = new Date(y, m, 0).getDate();
+  const lead = (first.getDay() + 6) % 7;                          // weeks start on Monday
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<span></span>');
+  for (let d = 1; d <= days; d++) {
+    const k = `${y}-${pad(m)}-${pad(d)}`;
+    const closed = (c.closedDays || []).includes(new Date(y, m - 1, d).getDay());
+    const off = k < c.min || k > c.max || closed;
+    cells.push(`<button type="button" class="cal-day${k === c.value ? ' on' : ''}${k === today ? ' today' : ''}${closed ? ' closed' : ''}" ${off ? 'disabled' : ''} data-act="calPick" data-k="${key}" data-v="${k}">${d}</button>`);
+  }
+  const canPrev = c.month > c.min.slice(0, 7), canNext = c.month < c.max.slice(0, 7);
+  return head + `<div class="cal-pop">
+    <div class="cal-nav"><button type="button" class="icon-btn" data-act="calMonth" data-k="${key}" data-d="-1" ${canPrev ? '' : 'disabled'} aria-label="Previous month">${ic('back', 'sm')}</button>
+      <b>${MONTHS_LONG[m - 1]} ${y}</b>
+      <button type="button" class="icon-btn" data-act="calMonth" data-k="${key}" data-d="1" ${canNext ? '' : 'disabled'} aria-label="Next month">${ic('right', 'sm')}</button></div>
+    <div class="cal-grid">${WEEK.map(w => `<small>${w}</small>`).join('')}${cells.join('')}</div>
+    ${(c.closedDays || []).length ? '<p class="hint" style="margin-top:6px">Crossed-out days: salon closed.</p>' : ''}
+  </div>`;
+}
+const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const shortDate = k => { const d = parseKey(k); return `${DAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`; };
+const rerenderCal = key => { const el = $('#cal-' + key); if (el && calState[key]) el.innerHTML = calHTML(key); };
 
 function staffList() {
   return db.staffBookings.filter(b => st.oBarber === 'all' || isBarber() || b.barberId === st.oBarber);
@@ -1142,7 +1187,6 @@ function walkinHTML() {
   const team = isBarber() ? [myBarber()].filter(Boolean) : db.team.filter(b => b.active);
   const eligible = team.filter(b => offersAll(b, wk.serviceIds));
   if (!eligible.some(b => b.id === wk.barberId)) wk.barberId = eligible[0]?.id || null;
-  const dates = Array.from({ length: 7 }, (_, i) => addDays(todayKey(), i));
   const times = walkinTimes(s, wk.barberId, wk.date, duration);
   if (!times.some(t => t.v === wk.start)) wk.start = times[0]?.v || null;
   return `<form data-form="walkin">
@@ -1152,10 +1196,8 @@ function walkinHTML() {
     </div>
     <div class="field"><label>Services</label><div class="check-chips">${svcs.map(v => `<button type="button" class="chip ${wk.serviceIds.includes(v.id) ? 'on' : ''}" data-act="wkSvc" data-id="${v.id}">${esc(v.name)} · ${inr(v.price)}</button>`).join('')}</div></div>
     ${isOwner() ? `<div class="field"><label>Barber</label>${eligible.length ? `<select name="barberId" data-change="wkBarber">${eligible.map(b => `<option value="${b.id}" ${b.id === wk.barberId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<p class="hint">${wk.serviceIds.length ? 'No barber does all of these services.' : 'Pick services first.'}</p>`}</div>` : ''}
-    <div class="grid2">
-      <div class="field"><label>Date</label><select name="date" data-change="wkDate">${dates.map(k => `<option value="${k}" ${k === wk.date ? 'selected' : ''}>${dateLabel(k)}</option>`).join('')}</select></div>
-      <div class="field"><label>Time</label>${times.length ? `<select name="start" data-change="wkStart">${times.map(t => `<option value="${t.v}" ${t.v === wk.start ? 'selected' : ''}>${t.l}</option>`).join('')}</select>` : `<p class="hint" style="margin-top:14px">${duration ? 'No free time' : '—'}</p>`}</div>
-    </div>
+    <div class="field"><label>Date</label>${calField('wkDate', { name: 'date', value: wk.date, min: todayKey(), max: addDays(todayKey(), BOOK_DAYS - 1), closedDays: s.closedDays })}</div>
+    <div class="field"><label>Time</label>${times.length ? `<select name="start" data-change="wkStart">${times.map(t => `<option value="${t.v}" ${t.v === wk.start ? 'selected' : ''}>${t.l}</option>`).join('')}</select>` : `<p class="hint" style="margin-top:14px">${duration ? 'No free time' : '—'}</p>`}</div>
     <button class="btn block mt8" type="submit" ${chosen.length && wk.barberId && wk.start ? '' : 'disabled'}>${ic('plus', 'sm')} Add walk-in${chosen.length ? ` · ${inr(total)} · ${durLabel(duration)}` : ''}</button>
   </form>`;
 }
@@ -1593,7 +1635,17 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   oDate: el => { st.oDate = el.dataset.d; render(); },
   oBarber: el => { st.oBarber = el.dataset.id; render(); },
   oView: el => { st.oView = el.dataset.v; render(); },
+  calToggle: el => { const c = calState[el.dataset.k]; c.open = !c.open; if (c.open) c.month = c.value.slice(0, 7); rerenderCal(el.dataset.k); },
+  calMonth: el => {
+    const c = calState[el.dataset.k]; const [y, m] = c.month.split('-').map(Number);
+    const d = new Date(y, m - 1 + Number(el.dataset.d), 1); c.month = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; rerenderCal(el.dataset.k);
+  },
+  calPick: el => {
+    const k = el.dataset.k, c = calState[k]; c.value = el.dataset.v; c.open = false; rerenderCal(k);
+    CAL_PICK[c.onPick || k]?.(c.value);
+  },
   timeOffSheet: () => {
+    delete calState.toFrom; delete calState.toUntil;
     to.kind = 'leave'; to.barberId = isOwner() && st.oBarber !== 'all' ? st.oBarber : null;
     if (isOwner() && !db.team.some(b => b.active)) return toast('Add a barber first');
     openSheet(`<h2>Time off</h2><p class="sub">Leave, a blocked time, leaving early, coming late or a part shift. Only ${isOwner() ? 'that barber' : 'you'} will be blocked.</p><div id="toBox">${timeOffHTML()}</div>`);
