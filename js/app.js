@@ -769,7 +769,7 @@ function viewCustomerProfile() {
       ${u ? alertsMenuItem() : ''}
       ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Kyoo admin</span>${ic('right', 'sm')}</button>` : ''}
       <button class="menu-item" data-act="openLocation"><span class="mi">${ic('pin', 'sm')}</span><span class="grow">Location: ${esc(ui.loc?.label || 'Not set')}</span>${ic('right', 'sm')}</button>
-      <button class="menu-item" data-act="setMode" data-mode="owner"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Salon owner / barber login</span>${ic('right', 'sm')}</button>
+      ${u ? '' : `<button class="menu-item" data-act="setMode" data-mode="owner"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Salon owner / barber login</span>${ic('right', 'sm')}</button>`}
       ${legalMenuItems()}
       ${u ? `<button class="menu-item red" data-act="customerLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button>` : ''}
     </div>
@@ -1231,15 +1231,14 @@ function viewStaffProfile() {
     <h1 class="page-title">Profile</h1>
     <div class="card">
       ${me ? `<div id="photoBox">${photoPicker(me, 'selfPhoto')}</div><div class="mt16"><h2 style="font-size:20px;font-weight:800">${esc(me.name)}</h2><p class="muted small">+91 ${esc(u.phone)} · Barber at ${esc(s.name)}</p>${ratingHTML(barberRating(me.id), true)}</div>`
-        : `<div class="profile-head">${avatar(u.name || 'Owner', 'lg')}<div><h2>${esc(u.name || 'Salon owner')}</h2><p class="muted small">+91 ${esc(u.phone)}</p><p class="muted xs mt8">Owner · ${esc(s.name)}</p></div></div>`}
+        : `<div class="profile-head no-avatar"><div><h2>${esc(u.name || 'Salon owner')}</h2><p class="muted small">+91 ${esc(u.phone)}</p><p class="muted xs mt8">Owner · ${esc(s.name)}</p></div></div>`}
     </div>
     <div class="card" style="padding:4px 16px">
       ${me ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>${alertsMenuItem()}` : ''}
       <button class="menu-item" data-act="changePin"><span class="mi">🔢</span><span class="grow">Change PIN</span>${ic('right', 'sm')}</button>
       <button class="menu-item" data-act="changePassword"><span class="mi">🔑</span><span class="grow">Change password</span>${ic('right', 'sm')}</button>
       ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Kyoo admin</span>${ic('right', 'sm')}</button>` : ''}
-      ${cfg.customersOpen ? `<button class="menu-item" data-act="go" data-href="#/c/salon/${s.id}" data-mode-switch="customer"><span class="mi">👀</span><span class="grow">See salon as a customer</span>${ic('right', 'sm')}</button>
-      <button class="menu-item" data-act="setMode" data-mode="customer"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Switch to customer app</span>${ic('right', 'sm')}</button>` : ''}
+      ${cfg.customersOpen ? `<button class="menu-item" data-act="go" data-href="#/c/salon/${s.id}" data-mode-switch="customer"><span class="mi">👀</span><span class="grow">See salon as a customer</span>${ic('right', 'sm')}</button>` : ''}
       ${legalMenuItems()}
       <button class="menu-item red" data-act="ownerLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button>
     </div>
