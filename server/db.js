@@ -151,7 +151,7 @@ db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)');
 db.exec(`CREATE TABLE IF NOT EXISTS email_codes (
   email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
   sent_at INTEGER NOT NULL, window_start INTEGER NOT NULL, window_count INTEGER NOT NULL)`);
-addColumn('salons', 'invite_token', 'TEXT');         // the salon's booking code (6 characters) – customers type it, or open #/s/<code>
+addColumn('salons', 'invite_token', 'TEXT');         // the salon's booking code (6 digits) – customers type it, or open #/s/<code>
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_salons_invite ON salons(invite_token)');
 for (const s of db.prepare('SELECT id, invite_token FROM salons').all()) {
   if (s.invite_token && U.SALON_CODE_RE.test(s.invite_token)) continue;      // earlier long link tokens become short codes

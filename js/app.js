@@ -394,13 +394,13 @@ const kyooLockup = () => '<svg class="lockup" viewBox="220 80 1096 750" role="im
 /* =========================================================
    VIEWS – common
    ========================================================= */
-/** "Book with your salon's code": the code the salon tells its customers (6 letters/numbers). */
+/** "Book with your salon's code": the code the salon tells its customers (6 digits). */
 function codeBoxHTML(msg = '') {
   return `<form class="code-box" data-form="salonCode">
     <h3>Book with your salon's code</h3>
-    <p>Ask your salon for their Kyoo code, then type it here.</p>
+    <p>Ask your salon for their 6-digit Kyoo code, then type it here.</p>
     ${msg ? `<p class="code-err">${esc(msg)}</p>` : ''}
-    <div class="code-row"><input class="input code-input" name="code" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. RC4K7P" required/>
+    <div class="code-row"><input class="input code-input" name="code" maxlength="9" inputmode="numeric" pattern="[0-9 -]*" autocomplete="off" spellcheck="false" placeholder="e.g. 482913" required/>
     <button class="btn" type="submit">Go ${ic('right', 'sm')}</button></div>
   </form>`;
 }
@@ -1633,7 +1633,7 @@ function render() {
     }
   } else if (side === 's') {          // salon code (#/s/<code>): this salon only – no explore, no other salons
     const sub = id, extra = path.split('/')[4];
-    const code = String(page || '').toUpperCase().replace(/[\s-]/g, '');
+    const code = String(page || '').replace(/[\s-]/g, '');
     if (code !== page) return go(location.hash.replace('#/s/' + page, '#/s/' + code));
     if (!cfg.inviteBooking) html = viewInviteGone();
     else if (inv.token !== page || (!inv.data && !inv.error)) { if (!inv.loading) loadInvite(page).then(render); html = viewInviteLoading(); }
@@ -2071,8 +2071,8 @@ const F = {
     if (after) await after(); else { closeSheet(); render(); }
   },
   salonCode: (f, fd) => {
-    const code = String(fd.get('code') || '').toUpperCase().replace(/[\s-]/g, '');
-    if (!/^[A-Z0-9]{6}$/.test(code)) return toast('The code has 6 letters and numbers, e.g. RC4K7P');
+    const code = String(fd.get('code') || '').replace(/[\s-]/g, '');
+    if (!/^\d{6}$/.test(code)) return toast('The salon code has 6 digits, e.g. 482913');
     inv.token = null; go('#/s/' + code);
   },
   emailStart: async (f, fd) => {
