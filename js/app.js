@@ -898,6 +898,24 @@ function goStaffHome(r) {
   go(r.role ? '#/o/dashboard' : r.isAdmin ? '#/admin' : '#/o/setup'); render();
 }
 
+const mapsUrl = (lat, lng) => `https://www.google.com/maps?q=${(+lat).toFixed(6)},${(+lng).toFixed(6)}`;
+function locStateHTML(lat, lng) {
+  return lat ? `<div class="loc-ok">📍 <span class="grow">Pinned at ${(+lat).toFixed(5)}, ${(+lng).toFixed(5)}</span><a href="${mapsUrl(lat, lng)}" target="_blank" rel="noopener">Check on map</a></div>`
+    : '<div class="loc-none">No location pinned yet. If you skip this, customers see your city centre.</div>';
+}
+/** Reads coordinates from a Maps link or "lat, lng" in the app (short links go to the server). */
+function coordsFromText(text) {
+  let t = String(text || ''); try { t = decodeURIComponent(t); } catch { /* keep as is */ }
+  t = t.replace(/\+/g, ' ');
+  for (const p of [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /@(-?\d+\.\d+),\s*(-?\d+\.\d+)/, /[?&](?:q|query|ll|destination|center)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/, /^\s*(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{2,3}\.\d+)\s*$/]) {
+    const m = t.match(p); if (m) { const lat = +m[1], lng = +m[2]; if (lat > 6 && lat < 37 && lng > 68 && lng < 98) return { lat, lng }; }
+  }
+  return null;
+}
+function pinSalon(form, lat, lng) {
+  form.lat.value = lat; form.lng.value = lng;
+  $('#locState').innerHTML = locStateHTML(lat, lng);
+}
 function salonForm(s) {
   const v = s || { type: 'men', city: ui.loc?.label && CITIES[ui.loc.label] ? ui.loc.label : DEFAULT_CITY, open: '09:00', close: '21:00', closedDays: [] };
   return `<form data-form="salon">
@@ -910,8 +928,11 @@ function salonForm(s) {
     <div class="field"><label>Full address</label><input class="input" name="address" required maxlength="120" value="${esc(v.address || '')}" placeholder="Shop no, street, landmark"/></div>
     <div class="field"><label>Salon location on map</label>
       <input type="hidden" name="lat" value="${v.lat ?? ''}"/><input type="hidden" name="lng" value="${v.lng ?? ''}"/>
-      <button type="button" class="btn ghost block" data-act="salonLocate">${ic('target', 'sm')} <span id="locTxt">${v.lat ? `Pinned (${(+v.lat).toFixed(4)}, ${(+v.lng).toFixed(4)})` : 'Use current location (be at your salon)'}</span></button>
-      <div class="hint">Helps customers nearby find you. If skipped, we use your city centre.</div></div>
+      <div id="locState">${locStateHTML(v.lat, v.lng)}</div>
+      <button type="button" class="btn ghost block" data-act="salonLocate">${ic('target', 'sm')} Use current location (be at your salon)</button>
+      <div class="or-line"><span>or</span></div>
+      <div class="map-paste"><input class="input" name="mapLink" inputmode="url" autocomplete="off" placeholder="Paste Google Maps link"/><button type="button" class="btn sm" data-act="mapLinkUse">Use</button></div>
+      <div class="hint">Not at the salon? In Google Maps, find your salon (or press and hold on it to drop a pin), tap <b>Share → Copy link</b>, and paste it here. You can also type coordinates like 11.1465, 75.9620. <a href="#" data-act="openMapsSearch">Open Google Maps ↗</a></div></div>
     <div class="field"><label>Salon phone</label><div class="phone-wrap"><span>+91</span><input name="phone" required inputmode="numeric" maxlength="10" value="${esc(v.phone || ui.user?.phone || '')}"/></div></div>
     <div class="grid2">
       <div class="field"><label>Opening time</label><input class="input" type="time" name="open" required value="${v.open}"/></div>
@@ -1439,9 +1460,25 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
     if (!navigator.geolocation) return toast('Location not supported');
     toast('Getting location…');
     navigator.geolocation.getCurrentPosition(p => {
-      const f = el.closest('form'); f.lat.value = p.coords.latitude; f.lng.value = p.coords.longitude;
-      $('#locTxt').textContent = `Pinned (${p.coords.latitude.toFixed(4)}, ${p.coords.longitude.toFixed(4)})`; toast('📍 Location pinned');
+      pinSalon(el.closest('form'), p.coords.latitude, p.coords.longitude); toast('📍 Location pinned');
     }, () => toast('Couldn’t get location. We’ll use your city.'), { enableHighAccuracy: true, timeout: 10000 });
+  },
+  mapLinkUse: async el => {
+    const f = el.closest('form'); const text = f.mapLink.value.trim();
+    if (!text) return toast('Paste a Google Maps link or coordinates first');
+    let c = coordsFromText(text);
+    if (!c) {
+      if (!/^https?:\/\//i.test(text)) return toast('That doesn’t look like a Maps link or coordinates (e.g. 11.1465, 75.9620)');
+      toast('Reading the link…');
+      c = await api('/owner/map-link', { method: 'POST', body: { url: text } });
+    }
+    pinSalon(f, c.lat, c.lng); f.mapLink.value = '';
+    toast('📍 Location pinned. Tap “Check on map” to make sure it’s right.');
+  },
+  openMapsSearch: (el, e) => {
+    e?.preventDefault();
+    const f = el.closest('form'); const q = [f.name.value, f.address.value, f.area.value, f.city.value].filter(Boolean).join(', ');
+    window.open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q || 'salon'), '_blank', 'noopener');
   },
   toggleAccepting: async () => {
     const s = staffSalon();
@@ -1630,6 +1667,7 @@ const F = {
     ui.user = r.user; saveUI(); render(); toast('Profile saved');
   },
   salon: async (f, fd) => {
+    if (String(fd.get('mapLink') || '').trim()) return A.mapLinkUse(f.querySelector('[data-act=mapLinkUse]'));   // Enter in the link box: pin it first, don't save yet
     const body = {
       name: fd.get('name'), type: fd.get('type'), city: fd.get('city'), area: fd.get('area'), address: fd.get('address'),
       lat: fd.get('lat'), lng: fd.get('lng'), phone: cleanPhone(fd.get('phone')), open: fd.get('open'), close: fd.get('close'),

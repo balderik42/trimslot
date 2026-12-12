@@ -559,3 +559,15 @@ a.menu-item { color: inherit; text-decoration: none; }
 .pw-wrap .input { padding-right: 48px; }
 .pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border-radius: 10px; font-size: 16px; opacity: .6; }
 .link.block { display: block; width: 100%; }
+
+/* salon location: current location or a pasted Maps link */
+.loc-ok, .loc-none { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; font-size: 13px; margin-bottom: 8px; }
+.loc-ok { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+.loc-ok a { color: var(--lime-ink); font-weight: 800; white-space: nowrap; }
+.loc-none { background: var(--bg); color: var(--muted); }
+.or-line { display: flex; align-items: center; gap: 10px; margin: 10px 0; color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; }
+.or-line::before, .or-line::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.map-paste { display: flex; gap: 8px; }
+.map-paste .input { flex: 1; min-width: 0; }
+.map-paste .btn { flex-shrink: 0; padding: 0 16px; }
+.hint a { color: var(--lime-ink); font-weight: 800; }
