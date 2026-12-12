@@ -43,6 +43,12 @@ function clientIp(req) {
   return hops[hops.length - TRUST_PROXY] || hops[0] || direct;
 }
 const DELAY_NOTIFY_MIN = 10;
+const FINISH_REMIND_MIN = 20;     // service this long past its time with no Finish → remind barber & owner
+const RUN_CUTOFF_MIN = 45;        // this long past its time → assume it ended on time (stop delays, free the barber)
+/** Earliest Finish after Start: 10 min, or a third of the service if that's shorter. */
+const minFinishMin = duration => Math.min(10, Math.ceil(duration / 3));
+/** A running service whose Finish was clearly forgotten. */
+const pastCutoff = (startedMin, duration, nowMin) => nowMin > startedMin + duration + RUN_CUTOFF_MIN;
 /* No-show protection (online bookings only; walk-ins added by staff are not limited) */
 const MAX_UPCOMING = 2;          // confirmed bookings a customer may hold at once
 /* Booking risk: customers are never blocked. Instead the barber is warned when a customer has missed or cancelled
@@ -158,7 +164,7 @@ function recomputeDelays(salonId, barberId, date) {
   if (date !== n.date) return;
   const rows = db.prepare(`SELECT * FROM bookings WHERE salon_id = ? AND barber_id = ? AND date = ? AND status IN ('confirmed', 'completed') ORDER BY start`).all(salonId, barberId, date);
   const salon = getSalon(salonId);
-  const current = rows.find(b => b.status === 'confirmed' && b.started_at);
+  const current = rows.find(b => b.status === 'confirmed' && b.started_at && !pastCutoff(U.istAt(b.started_at).min, b.duration, n.min));
   const lastDone = rows.filter(b => b.status === 'completed' && b.finished_at).sort((a, c) => c.finished_at - a.finished_at)[0];
   // running service: expected end = start + duration; if it's already over time, assume ~5 more minutes
   const runEnd = current ? U.istAt(current.started_at).min + current.duration : 0;
@@ -200,6 +206,7 @@ function busyWindow(b, gap, n = U.istNow()) {
   }
   if (today && b.status === 'confirmed' && b.started_at) {
     const s = U.istAt(b.started_at).min;
+    if (pastCutoff(s, b.duration, n.min)) return { start: s, end: s + b.duration + gap };   // Finish forgotten
     return { start: s, end: Math.max(s + b.duration, n.min + 5) + gap };
   }
   const s = b.start + (today && b.status === 'confirmed' ? b.delay_min || 0 : 0);
@@ -755,7 +762,7 @@ const TIMING_MIN_SAMPLES = 5;
 function serviceTiming(salonId) {
   const since = Date.now() - 30 * 864e5;
   const rows = db.prepare(`SELECT barber_id, services, started_at, finished_at FROM bookings
-    WHERE salon_id = ? AND status = 'completed' AND started_at IS NOT NULL AND finished_at IS NOT NULL AND finished_at >= ?`).all(salonId, since);
+    WHERE salon_id = ? AND status = 'completed' AND started_at IS NOT NULL AND finished_at IS NOT NULL AND auto_closed IS NULL AND finished_at >= ?`).all(salonId, since);
   const sets = {};                                    // serviceId → { all: [], byBarber: { id: [] } }
   for (const r of rows) {
     let svcs; try { svcs = JSON.parse(r.services); } catch { continue; }
@@ -772,6 +779,31 @@ function serviceTiming(salonId) {
   }));
 }
 
+/** Mark a visit finished. how: null = real Finish tap; cutoff / next / nostart = closed without real times. */
+function closeVisit(b, how) {
+  const now = Date.now();
+  if (!how && b.started_at && pastCutoff(U.istAt(b.started_at).min, b.duration, U.istNow().min + (b.date < U.istNow().date ? 1440 : 0))) how = 'cutoff';
+  const startedAt = b.started_at || now;
+  // after the cut-off the real end is unknown: record it as ending on time
+  const finishedAt = how === 'cutoff' ? startedAt + b.duration * 60e3 : how === 'nostart' ? now : now;
+  db.prepare(`UPDATE bookings SET status = 'completed', started_at = ?, finished_at = ?, auto_closed = ? WHERE id = ?`).run(how === 'nostart' ? now : startedAt, finishedAt, how, b.id);
+}
+/** "Did you finish?" to the barber (and the owner) once a service is FINISH_REMIND_MIN past its time. */
+function remindFinish(b) {
+  const title = 'Did you finish? ✂️';
+  const body = `${b.customer_name}'s service started at ${U.timeLabel(U.istAt(b.started_at).min)} and is ${FINISH_REMIND_MIN}+ min over. Tap Finish when done, so the next customers get the right time.`;
+  const ids = new Set();
+  const barberUser = db.prepare(`SELECT u.id FROM barbers br JOIN users u ON u.phone = br.phone WHERE br.id = ? AND br.phone IS NOT NULL AND br.phone != ''`).get(b.barber_id);
+  if (barberUser) ids.add(barberUser.id);
+  const owner = db.prepare('SELECT owner_id FROM salons WHERE id = ?').get(b.salon_id);
+  if (owner?.owner_id) ids.add(owner.owner_id);
+  for (const id of ids) {
+    db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(U.newId('n'), id, b.id, 'finish', title, body, Date.now());
+    push.pushToUser(id, { title, body, tag: `finish-${b.id}`, url: '#/o/dashboard' });
+  }
+  db.prepare('UPDATE bookings SET finish_reminded = 1 WHERE id = ?').run(b.id);
+}
+
 function staffBooking(ctx) {
   const b = getBooking(ctx.params.id);
   if (!b || b.salon_id !== ctx.salon.id || (ctx.barberId && b.barber_id !== ctx.barberId)) throw new HttpError(404, 'Booking not found');
@@ -781,16 +813,27 @@ route('POST', '/api/staff/bookings/:id/start', { staff: true }, ctx => {
   const b = staffBooking(ctx);
   if (b.status !== 'confirmed' || b.started_at) throw new HttpError(400, 'This booking is not waiting to start');
   if (b.date !== U.istNow().date) throw new HttpError(400, 'You can only start today’s appointments');
-  const running = db.prepare(`SELECT customer_name FROM bookings WHERE barber_id = ? AND date = ? AND status = 'confirmed' AND started_at IS NOT NULL`).get(b.barber_id, b.date);
-  if (running) throw new HttpError(400, `Finish ${running.customer_name}'s service first`);
+  // the barber moved on without tapping Finish: close the previous one now (left out of real times)
+  const running = db.prepare(`SELECT id, customer_name, started_at, duration FROM bookings WHERE barber_id = ? AND date = ? AND status = 'confirmed' AND started_at IS NOT NULL`).get(b.barber_id, b.date);
+  if (running) closeVisit(running, 'next');
   db.prepare('UPDATE bookings SET started_at = ?, delay_min = 0 WHERE id = ?').run(Date.now(), b.id);
   recomputeDelays(b.salon_id, b.barber_id, b.date);
-  return { booking: bookingOut(getBooking(b.id)) };
+  return { booking: bookingOut(getBooking(b.id)), autoFinished: running ? running.customer_name : null };
 });
 route('POST', '/api/staff/bookings/:id/finish', { staff: true }, ctx => {
   const b = staffBooking(ctx);
   if (b.status !== 'confirmed') throw new HttpError(400, 'This booking was already updated');
-  db.prepare(`UPDATE bookings SET status = 'completed', finished_at = ?, started_at = COALESCE(started_at, ?) WHERE id = ?`).run(Date.now(), Date.now(), b.id);
+  const n = U.istNow(), wait = minFinishMin(b.duration);
+  if (b.started_at) {
+    const mins = Math.floor((Date.now() - b.started_at) / 60e3);
+    if (mins < wait) throw new HttpError(400, `Started only ${mins} min ago. You can tap Finish after ${wait} min.`);
+    closeVisit(b, null);
+  } else {
+    // never started: only once its time has really begun, so a mistaken tap can't free the slot
+    const due = b.start + (b.date === n.date ? b.delay_min || 0 : 0);
+    if (b.date > n.date || (b.date === n.date && n.min < due + wait)) throw new HttpError(400, `This booking hasn't started yet. Tap Start when the customer sits down.`);
+    closeVisit(b, 'nostart');
+  }
   recomputeDelays(b.salon_id, b.barber_id, b.date);
   return { booking: bookingOut(getBooking(b.id)) };
 });
@@ -1134,6 +1177,8 @@ setInterval(() => {
     const today = U.istNow().date;
     const running = db.prepare(`SELECT DISTINCT salon_id, barber_id FROM bookings WHERE date = ? AND status = 'confirmed' AND started_at IS NOT NULL`).all(today);
     for (const r of running) recomputeDelays(r.salon_id, r.barber_id, today);
+    const forgotten = db.prepare(`SELECT * FROM bookings WHERE status = 'confirmed' AND started_at IS NOT NULL AND finish_reminded = 0 AND date = ? AND started_at + (duration + ?) * 60000 < ?`).all(today, FINISH_REMIND_MIN, Date.now());   // today only: never remind about old days
+    for (const b of forgotten) remindFinish(b);
   } catch (e) { console.error('Delay check failed:', e); }
 }, 60e3).unref();
 

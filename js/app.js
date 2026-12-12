@@ -1003,7 +1003,8 @@ function viewStaffDashboard() {
     ${running.map(b => `<div class="chair-card">
       <div class="row between"><small class="k">✂️ In the chair${isOwner() ? ` · ${esc(b.barberName)}` : ''}</small><span class="timer ${elapsedMin(b) > b.duration ? 'over' : ''}">${elapsedMin(b)} / ${b.duration} min</span></div>
       <h3>${esc(b.customerName)}</h3><p>${svcNames(b)}</p>
-      ${elapsedMin(b) > b.duration ? `<p class="over-note">Over time by ${elapsedMin(b) - b.duration} min – next customers are told about the delay.</p>` : ''}
+      ${elapsedMin(b) > b.duration + 45 ? `<p class="over-note">Did you forget to tap Finish? We now count it as ended on time, so next customers aren't told about a delay.</p>`
+        : elapsedMin(b) > b.duration ? `<p class="over-note">Over time by ${elapsedMin(b) - b.duration} min – next customers are told about the delay.</p>` : ''}
       <button class="btn white block mt12" data-act="finishBk" data-id="${b.id}">${ic('check', 'sm')} Mark as finished</button>
     </div>`).join('')}
 
@@ -1530,8 +1531,8 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   oBarber: el => { st.oBarber = el.dataset.id; render(); },
   salesDays: el => { st.salesDays = +el.dataset.d; render(); },
   startBk: async el => {
-    await api(`/staff/bookings/${el.dataset.id}/start`, { method: 'POST' });
-    await reload(); toast('✂️ Service started');
+    const r = await api(`/staff/bookings/${el.dataset.id}/start`, { method: 'POST' });
+    await reload(); toast(r.autoFinished ? `✂️ Started · ${r.autoFinished}'s service marked finished` : '✂️ Service started');
   },
   finishBk: async el => {
     const b = findBooking(el.dataset.id);
