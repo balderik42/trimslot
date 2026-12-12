@@ -57,7 +57,7 @@ The "Demo owner" button signs in as the owner of The Gentlemen's Den; "Demo barb
 
 ## Going live
 
-**Phase 1 (shops only, no SMS):** salon owners and barbers sign in with mobile number + PIN. Owners register themselves at "I own or work at a salon" → New salon, and set each barber's PIN from the barber's profile. Set `CUSTOMERS_OPEN=0` (the default in production) to keep customer sign-in and online booking closed until Phase 2; set `CUSTOMERS_OPEN=1` to open them (needs the SMS provider below). Admin numbers (`ADMIN_PHONES`) can't self-register: give the admin a PIN on the server with `DATA_DIR=... node scripts/set-pin.js 9XXXXXXXXX <PIN> "Name"`. The admin resets a locked-out owner's PIN at `#/admin`. PINs are 4–6 digits, stored as salted scrypt hashes; 5 wrong tries lock the number for 15 minutes.
+**Phase 1 (shops only, no SMS):** salon owners and barbers sign in the first time on a phone with mobile number + **password**, then set a **PIN** for that phone; after that, that phone signs in with the PIN only. The PIN works only on that phone (it is tied to a secret key stored there); 5 wrong PINs turn it off and the password is needed again. Owners register at "I own or work at a salon" → New salon and set each barber's password from the barber's profile. Set `CUSTOMERS_OPEN=0` (the default in production) to keep customer sign-in and online booking closed until Phase 2; `CUSTOMERS_OPEN=1` opens them (needs the SMS provider below). Admin numbers (`ADMIN_PHONES`) can't self-register: give the admin a password on the server with `DATA_DIR=... node scripts/set-password.js 9XXXXXXXXX 'password' "Name"`. The admin resets a locked-out owner's password at `#/admin`. Passwords are 6–64 characters, PINs 4–6 digits, both stored as salted scrypt hashes; 5 wrong passwords lock the number for 15 minutes.
 
 Step-by-step server setup (Caddy, systemd, firewall, daily backups with `scripts/backup.js`): see **[DEPLOY.md](DEPLOY.md)**.
 
@@ -85,8 +85,8 @@ Step-by-step server setup (Caddy, systemd, firewall, daily backups with `scripts
 
 ## API (JSON)
 
-Public: `GET /api/config`, `GET /api/bootstrap`, `POST /api/auth/otp`, `POST /api/auth/verify` (customers; closed when `CUSTOMERS_OPEN=0`), `POST /api/auth/pin` (shop sign-in), `POST /api/auth/register` (new owner)
-Signed in: `POST /api/me/pin` (change own PIN; owner: `POST /api/owner/barbers/:id/pin`; admin: `POST /api/admin/salons/:id/owner-pin`)
+Public: `GET /api/config`, `GET /api/bootstrap`, `POST /api/auth/otp`, `POST /api/auth/verify` (customers; closed when `CUSTOMERS_OPEN=0`), `POST /api/auth/password` (shop sign-in), `POST /api/auth/register` (new owner), `POST /api/auth/pin` (PIN sign-in on a phone with its id + key), `POST /api/auth/device/forget`
+Signed in: `POST /api/auth/device` (set this phone's PIN), `POST /api/me/password` (owner: `POST /api/owner/barbers/:id/password`; admin: `POST /api/admin/salons/:id/owner-password`)
 Signed in: `GET/PATCH /api/me`, `POST /api/auth/logout`, `GET /api/my/bookings`, `POST /api/bookings`, `POST /api/bookings/:id/cancel`, `POST /api/bookings/:id/rate`
 Account: `DELETE /api/me` (delete account)
 Admin (`ADMIN_PHONES`): `GET /api/admin/overview`, `POST /api/admin/salons/:id/approve`

@@ -63,7 +63,7 @@ const salonOut = r => r && ({
   lat: r.lat, lng: r.lng, phone: r.phone, open: r.open, close: r.close, closedDays: JSON.parse(r.closed_days),
   hue: r.hue, about: r.about, accepting: !!r.accepting, approved: !!r.approved, createdAt: r.created_at,
 });
-const BARBER_COLS = 'id, salon_id, name, specialty, exp, active, phone, photo_v, (pin_hash IS NOT NULL) AS has_pin';
+const BARBER_COLS = 'id, salon_id, name, specialty, exp, active, phone, photo_v, (password_hash IS NOT NULL) AS has_pin';
 const barberServiceMap = () => {
   const m = {};
   for (const r of db.prepare('SELECT barber_id, service_id FROM barber_services').all()) (m[r.barber_id] ||= []).push(r.service_id);
@@ -327,100 +327,148 @@ route('POST', '/api/auth/demo', ctx => {
   return signIn(DEMO_BARBER, '');
 });
 
-/* ---------------- PIN login for salon owners and barbers (Phase 1: no SMS) ----------------
-   - Owners register themselves (name + mobile + PIN); their salon still waits for admin approval before it is listed.
-   - Owners set and reset their barbers' PINs. The admin resets owners' PINs. Anyone signed in can change their own.
-   - 5 wrong PINs for a number → locked 15 minutes; 40 PIN attempts an hour per IP address.
-   - PINs are 4–6 digits, stored as salted scrypt hashes. Easy ones (1111, 1234…) are refused. */
-const PIN_MAX_FAILS = 5, PIN_LOCK_MS = 15 * 60e3, PIN_IP_PER_HOUR = 40;
+/* ---------------- Shop login for salon owners and barbers (Phase 1: no SMS) ----------------
+   First sign-in on a phone: mobile number + password. Then the person sets a PIN for that phone; from then on that
+   phone signs in with the PIN only (like a banking app). The PIN works only on that phone: it is tied to a random key
+   stored there. 5 wrong PINs turn the PIN off (password needed again). 5 wrong passwords lock the number 15 minutes.
+   - Owners register themselves with a password; their salon still waits for admin approval before it is listed.
+   - Owners set and reset barbers' passwords. The admin resets owners' passwords. Anyone signed in can change theirs.
+   - Resetting a password signs that person out everywhere and turns off all their PINs. */
+const LOGIN_MAX_FAILS = 5, LOGIN_LOCK_MS = 15 * 60e3, LOGIN_IP_PER_HOUR = 40, PIN_MAX_FAILS = 5;
+const { hashSecret, secretMatches } = U;
 const WEAK_PINS = new Set(['1234', '12345', '123456', '4321', '54321', '654321', '1212', '121212', '2580', '0123', '012345', '1122', '112233']);
+const WEAK_PASSWORDS = new Set(['123456', '1234567', '12345678', '123456789', '1234567890', 'password', 'password1', 'qwerty', 'qwerty123', 'abc123', 'abcdef', 'kyoo123', 'salon123', '111111', '000000', 'iloveyou']);
 function pinOf(v, field = 'PIN') {
   const pin = String(v ?? '').trim();
   if (!/^\d{4,6}$/.test(pin)) throw new HttpError(400, `Your ${field} must be 4 to 6 digits`);
   if (/^(\d)\1+$/.test(pin) || WEAK_PINS.has(pin)) throw new HttpError(400, `That ${field} is too easy to guess. Please choose another.`);
   return pin;
 }
-const { hashPin, pinMatches } = U;
-/** Signs a number out on every device (after its PIN is reset, or when a barber is removed). */
+function passwordOf(v, field = 'password') {
+  const p = String(v ?? '');
+  if (p.length < 6 || p.length > 64) throw new HttpError(400, `Your ${field} must be 6 to 64 characters`);
+  if (/^(.)\1+$/.test(p) || WEAK_PASSWORDS.has(p.toLowerCase())) throw new HttpError(400, `That ${field} is too easy to guess. Please choose another.`);
+  return p;
+}
+/** Signs a number out on every device (except keepTokenHash). */
 function endSessionsOf(phone, keepTokenHash = '') {
   const u = db.prepare('SELECT id FROM users WHERE phone = ?').get(phone);
   if (u) db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(u.id, keepTokenHash);
 }
-const pinIpHits = new Map();
-function pinIpCheck(ip) {
-  const now = Date.now(), h = pinIpHits.get(ip) || { start: now, n: 0 };
+/** After a password reset or removal: signed out everywhere, every phone's PIN off, login lock cleared. */
+function forgetPhone(phone) {
+  const u = db.prepare('SELECT id FROM users WHERE phone = ?').get(phone);
+  if (u) { db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id); db.prepare('DELETE FROM devices WHERE user_id = ?').run(u.id); }
+  db.prepare('DELETE FROM pin_tries WHERE phone = ?').run(phone);
+}
+const loginIpHits = new Map();
+function loginIpCheck(ip) {
+  const now = Date.now(), h = loginIpHits.get(ip) || { start: now, n: 0 };
   if (now - h.start > 3600e3) { h.start = now; h.n = 0; }
-  if (++h.n > PIN_IP_PER_HOUR) throw new HttpError(429, 'Too many attempts. Please try again later.');
-  pinIpHits.set(ip, h);
+  if (++h.n > LOGIN_IP_PER_HOUR) throw new HttpError(429, 'Too many attempts. Please try again later.');
+  loginIpHits.set(ip, h);
 }
 
-route('POST', '/api/auth/pin', ctx => {
-  pinIpCheck(ctx.ip);
+route('POST', '/api/auth/password', ctx => {
+  loginIpCheck(ctx.ip);
   const phone = phoneOf(ctx.body.phone);
-  const pin = String(ctx.body.pin ?? '').trim();
+  const password = String(ctx.body.password ?? '');
   const now = Date.now();
   const t = db.prepare('SELECT * FROM pin_tries WHERE phone = ?').get(phone);
-  if (t && t.locked_until > now) throw new HttpError(429, `Too many wrong PINs. Try again in ${Math.ceil((t.locked_until - now) / 60e3)} min, or ask ${'your salon owner (barbers) or Kyoo support (owners)'} to reset it.`);
-  const user = db.prepare('SELECT pin_hash FROM users WHERE phone = ?').get(phone);
-  const barbers = db.prepare('SELECT pin_hash FROM barbers WHERE phone = ? AND deleted = 0 AND pin_hash IS NOT NULL').all(phone);
-  const ok = /^\d{4,6}$/.test(pin) && (pinMatches(pin, user?.pin_hash) || barbers.some(b => pinMatches(pin, b.pin_hash)));
+  if (t && t.locked_until > now) throw new HttpError(429, `Too many wrong passwords. Try again in ${Math.ceil((t.locked_until - now) / 60e3)} min. Forgot it? Barbers: ask your salon owner. Owners: contact Kyoo support.`);
+  const user = db.prepare('SELECT password_hash FROM users WHERE phone = ?').get(phone);
+  const barbers = db.prepare('SELECT password_hash FROM barbers WHERE phone = ? AND deleted = 0 AND password_hash IS NOT NULL').all(phone);
+  // always at least one hash check, so an unknown number takes as long as a wrong password
+  const ok = !!password && (secretMatches(password, user?.password_hash) || barbers.some(b => secretMatches(password, b.password_hash)));
   if (!ok) {
     const fails = (t?.fails || 0) + 1;      // a lock that has run out was stored with fails = 0
-    const lock = fails >= PIN_MAX_FAILS ? now + PIN_LOCK_MS : 0;
+    const lock = fails >= LOGIN_MAX_FAILS ? now + LOGIN_LOCK_MS : 0;
     db.prepare(`INSERT INTO pin_tries (phone, fails, locked_until) VALUES (?, ?, ?)
                 ON CONFLICT(phone) DO UPDATE SET fails = excluded.fails, locked_until = excluded.locked_until`).run(phone, lock ? 0 : fails, lock);
-    throw new HttpError(lock ? 429 : 400, lock ? 'Too many wrong PINs. Locked for 15 minutes.' : 'Wrong mobile number or PIN');
+    throw new HttpError(lock ? 429 : 400, lock ? 'Too many wrong passwords. Locked for 15 minutes.' : 'Wrong mobile number or password');
   }
   db.prepare('DELETE FROM pin_tries WHERE phone = ?').run(phone);
   return signIn(phone, '');
 });
 
 route('POST', '/api/auth/register', ctx => {
-  pinIpCheck(ctx.ip);
+  loginIpCheck(ctx.ip);
   const name = str(ctx.body.name, { field: 'your name', min: 2, max: 40 });
   const phone = phoneOf(ctx.body.phone);
-  const pin = pinOf(ctx.body.pin);
-  // admin numbers never self-register (someone could claim the admin's number first): use scripts/set-pin.js on the server
-  if (ADMIN_PHONES.has(phone)) throw new HttpError(400, 'This number already has a Kyoo account. Sign in with your PIN, or ask Kyoo support to set one.');
-  if (db.prepare('SELECT 1 FROM users WHERE phone = ?').get(phone)) throw new HttpError(400, 'This number already has a Kyoo account. Sign in with your PIN, or ask Kyoo support to set one.');
-  if (db.prepare('SELECT 1 FROM barbers WHERE phone = ? AND deleted = 0').get(phone)) throw new HttpError(400, 'This number is a barber at a salon on Kyoo. Ask your salon owner for your PIN.');
-  db.prepare('INSERT INTO users (id, phone, name, created_at, pin_hash) VALUES (?, ?, ?, ?, ?)').run(U.newId('u'), phone, name, Date.now(), hashPin(pin));
+  const password = passwordOf(ctx.body.password);
+  // admin numbers never self-register (someone could claim the admin's number first): use scripts/set-password.js on the server
+  if (ADMIN_PHONES.has(phone) || db.prepare('SELECT 1 FROM users WHERE phone = ?').get(phone)) throw new HttpError(400, 'This number already has a Kyoo account. Sign in with your password, or ask Kyoo support to reset it.');
+  if (db.prepare('SELECT 1 FROM barbers WHERE phone = ? AND deleted = 0').get(phone)) throw new HttpError(400, 'This number is a barber at a salon on Kyoo. Ask your salon owner for your password.');
+  db.prepare('INSERT INTO users (id, phone, name, created_at, password_hash) VALUES (?, ?, ?, ?, ?)').run(U.newId('u'), phone, name, Date.now(), hashSecret(password));
   return signIn(phone, name);
 });
 
-/** Change my own PIN (owner or admin; a barber changes the PIN their owner gave them). */
-route('POST', '/api/me/pin', { auth: true }, ctx => {
-  const u = ctx.user, pin = pinOf(ctx.body.pin, 'new PIN');
-  const r = rolesOf(u);
-  const mine = db.prepare('SELECT pin_hash FROM users WHERE id = ?').get(u.id).pin_hash;
-  const barber = r.role === 'barber' ? db.prepare('SELECT pin_hash FROM barbers WHERE id = ?').get(r.barberId) : null;
-  const current = mine || barber?.pin_hash;
-  if (current && !pinMatches(String(ctx.body.currentPin ?? ''), current)) throw new HttpError(400, 'Your current PIN is wrong');
-  if (r.role === 'barber' && !mine) db.prepare('UPDATE barbers SET pin_hash = ? WHERE id = ?').run(hashPin(pin), r.barberId);
-  else db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(hashPin(pin), u.id);
-  endSessionsOf(u.phone, ctx.tokenHash);   // other devices sign in again with the new PIN
+/** Set (or change) the PIN for this phone. Returns the phone's id and secret key, which the app keeps on the phone.
+    Passing the phone's current deviceId replaces that PIN. */
+route('POST', '/api/auth/device', { auth: true }, ctx => {
+  const pin = pinOf(ctx.body.pin);
+  if (ctx.body.deviceId) db.prepare('DELETE FROM devices WHERE id = ? AND user_id = ?').run(String(ctx.body.deviceId), ctx.user.id);
+  const id = U.newId('d'), key = crypto.randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO devices (id, user_id, key_hash, pin_hash, fails, created_at) VALUES (?, ?, ?, ?, 0, ?)').run(id, ctx.user.id, U.sha256(key), hashSecret(pin), Date.now());
+  return { deviceId: id, deviceKey: key };
+});
+
+/** Sign in on a phone that has a PIN: the phone sends its id + key, the person types the PIN. */
+route('POST', '/api/auth/pin', ctx => {
+  loginIpCheck(ctx.ip);
+  const dv = db.prepare('SELECT * FROM devices WHERE id = ?').get(String(ctx.body.deviceId || ''));
+  const keyOk = dv && crypto.timingSafeEqual(Buffer.from(dv.key_hash), Buffer.from(U.sha256(String(ctx.body.deviceKey || ''))));
+  if (!keyOk) throw new HttpError(401, 'PIN sign-in is off on this phone. Please sign in with your password.');
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(dv.user_id);
+  if (!user) { db.prepare('DELETE FROM devices WHERE id = ?').run(dv.id); throw new HttpError(401, 'PIN sign-in is off on this phone. Please sign in with your password.'); }
+  if (!secretMatches(String(ctx.body.pin ?? '').trim(), dv.pin_hash)) {
+    if (dv.fails + 1 >= PIN_MAX_FAILS) { db.prepare('DELETE FROM devices WHERE id = ?').run(dv.id); throw new HttpError(401, 'Too many wrong PINs. PIN sign-in is now off on this phone: please sign in with your password.'); }
+    db.prepare('UPDATE devices SET fails = fails + 1 WHERE id = ?').run(dv.id);
+    const left = PIN_MAX_FAILS - dv.fails - 1;
+    throw new HttpError(400, `Wrong PIN. ${left} tr${left === 1 ? 'y' : 'ies'} left.`);
+  }
+  db.prepare('UPDATE devices SET fails = 0, used_at = ? WHERE id = ?').run(Date.now(), dv.id);
+  return signIn(user.phone, '');
+});
+
+/** Turn off PIN sign-in on this phone ("Use password instead"). */
+route('POST', '/api/auth/device/forget', ctx => {
+  const dv = db.prepare('SELECT * FROM devices WHERE id = ?').get(String(ctx.body.deviceId || ''));
+  if (dv && crypto.timingSafeEqual(Buffer.from(dv.key_hash), Buffer.from(U.sha256(String(ctx.body.deviceKey || ''))))) db.prepare('DELETE FROM devices WHERE id = ?').run(dv.id);
   return { ok: true };
 });
 
-/** Owner sets or resets a barber's PIN (the barber must have a mobile number on their profile). */
-route('POST', '/api/owner/barbers/:id/pin', { owner: true }, ctx => {
+/** Change my own password (owner or admin; a barber changes the password their owner gave them). */
+route('POST', '/api/me/password', { auth: true }, ctx => {
+  const u = ctx.user, password = passwordOf(ctx.body.password, 'new password');
+  const r = rolesOf(u);
+  const mine = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(u.id).password_hash;
+  const barber = r.role === 'barber' ? db.prepare('SELECT password_hash FROM barbers WHERE id = ?').get(r.barberId) : null;
+  const current = mine || barber?.password_hash;
+  if (current && !secretMatches(String(ctx.body.currentPassword ?? ''), current)) throw new HttpError(400, 'Your current password is wrong');
+  if (r.role === 'barber' && !mine) db.prepare('UPDATE barbers SET password_hash = ? WHERE id = ?').run(hashSecret(password), r.barberId);
+  else db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashSecret(password), u.id);
+  endSessionsOf(u.phone, ctx.tokenHash);   // other phones sign in again (their PINs keep working)
+  return { ok: true };
+});
+
+/** Owner sets or resets a barber's password (the barber must have a mobile number on their profile). */
+route('POST', '/api/owner/barbers/:id/password', { owner: true }, ctx => {
   const b = ownedBarber(ctx);
   if (!b.phone) throw new HttpError(400, 'Add the barber’s mobile number first');
-  db.prepare('UPDATE barbers SET pin_hash = ? WHERE id = ?').run(hashPin(pinOf(ctx.body.pin)), b.id);
-  db.prepare('DELETE FROM pin_tries WHERE phone = ?').run(b.phone);
-  endSessionsOf(b.phone);
+  db.prepare('UPDATE barbers SET password_hash = ? WHERE id = ?').run(hashSecret(passwordOf(ctx.body.password)), b.id);
+  forgetPhone(b.phone);
   return { barber: teamMember(b.id) };
 });
 
-/** Admin resets a salon owner's PIN (owner forgot it). */
-route('POST', '/api/admin/salons/:id/owner-pin', { auth: true }, ctx => {
+/** Admin resets a salon owner's password (owner forgot it). */
+route('POST', '/api/admin/salons/:id/owner-password', { auth: true }, ctx => {
   requireAdmin(ctx);
   const s = getSalon(ctx.params.id);
   const owner = s?.owner_id && db.prepare('SELECT id, phone FROM users WHERE id = ?').get(s.owner_id);
   if (!owner) throw new HttpError(404, 'Salon owner not found');
-  db.prepare('UPDATE users SET pin_hash = ? WHERE id = ?').run(hashPin(pinOf(ctx.body.pin)), owner.id);
-  db.prepare('DELETE FROM pin_tries WHERE phone = ?').run(owner.phone);
-  endSessionsOf(owner.phone);
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashSecret(passwordOf(ctx.body.password)), owner.id);
+  forgetPhone(owner.phone);
   return { ok: true };
 });
 
@@ -447,6 +495,7 @@ route('DELETE', '/api/me', { auth: true }, ctx => {
     db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM otps WHERE phone = ?').run(u.phone);
+    db.prepare('DELETE FROM devices WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
   });
   for (const b of upcoming) recomputeDelays(b.salon_id, b.barber_id, b.date);
@@ -824,7 +873,7 @@ route('PUT', '/api/owner/barbers/:id', { owner: true }, ctx => {
   const prev = ownedBarber(ctx); const d = barberInput(ctx, prev);
   tx(() => {
     db.prepare('UPDATE barbers SET name = ?, specialty = ?, exp = ?, phone = ?, active = ? WHERE id = ?').run(d.name, d.specialty, d.exp, d.phone, d.active, prev.id);
-    if ((d.phone || null) !== (prev.phone || null)) db.prepare('UPDATE barbers SET pin_hash = NULL WHERE id = ?').run(prev.id);   // new number = new PIN
+    if ((d.phone || null) !== (prev.phone || null)) { db.prepare('UPDATE barbers SET password_hash = NULL WHERE id = ?').run(prev.id); if (prev.phone) forgetPhone(prev.phone); }   // new number = new password
     setBarberServices(prev.id, ctx.salon.id, ctx.body.serviceIds);
   });
   return { barber: teamMember(prev.id) };
@@ -835,8 +884,8 @@ route('DELETE', '/api/owner/barbers/:id', { owner: true }, ctx => {
   const upcoming = db.prepare(`SELECT COUNT(*) c FROM bookings WHERE barber_id = ? AND status = 'confirmed' AND (date > ? OR (date = ? AND start + duration > ?))`)
     .get(b.id, n.date, n.date, n.min).c;
   if (upcoming) { db.prepare('UPDATE barbers SET active = 0 WHERE id = ?').run(b.id); return { deactivated: true, upcoming }; }
-  db.prepare('UPDATE barbers SET deleted = 1, active = 0, phone = NULL, pin_hash = NULL WHERE id = ?').run(b.id);
-  if (b.phone) endSessionsOf(b.phone);     // a removed barber is signed out everywhere
+  db.prepare('UPDATE barbers SET deleted = 1, active = 0, phone = NULL, password_hash = NULL WHERE id = ?').run(b.id);
+  if (b.phone) forgetPhone(b.phone);     // a removed barber is signed out everywhere and their PINs stop working
   return { deleted: true };
 });
 
