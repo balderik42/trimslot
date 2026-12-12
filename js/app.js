@@ -206,7 +206,7 @@ async function loadMine() { db.mine = token ? (await api('/my/bookings')).bookin
 async function loadStaff() {
   if (!token || !ui.role) { db.staffBookings = []; db.team = []; return; }
   const [b, t] = await Promise.all([api('/staff/bookings'), api('/staff/team')]);
-  db.staffBookings = b.bookings; db.team = t.barbers; db.timing = t.timing || [];
+  db.staffBookings = b.bookings; db.team = t.barbers; db.timing = t.timing || []; db.timeOff = t.timeOff || [];
   // a salon waiting for approval isn't in the public list – keep the owner's / barber's own copy in the cache
   const upsert = (list, items) => items.forEach(x => { const i = list.findIndex(y => y.id === x.id); if (i >= 0) list[i] = x; else list.push(x); });
   if (t.salon) upsert(db.salons, [t.salon]);
@@ -243,7 +243,7 @@ const st = {
   cart: {},                                   // salonId -> [serviceIds]
   book: { salonId: null, barberId: 'any', date: null, start: null },
   bkTab: 'upcoming',
-  oDate: todayKey(), oTab: 'barbers', oBarber: 'all', salesDays: 1,
+  oDate: todayKey(), oView: 'day', oTab: 'barbers', oBarber: 'all', salesDays: 1,
   star: 0,
   pendingPhoto: undefined,                    // barber form: dataURL, null (remove) or undefined (unchanged)
 };
@@ -969,6 +969,64 @@ function viewOwnerSetup() {
 }
 
 /* ---- staff dashboard: queue, start/finish, walk-ins ---- */
+/* ---- barber time off ---- */
+const TO_KINDS = [['leave', '🌴', 'Leave'], ['block', '⛔', 'Block time'], ['early', '🏃', 'Leave early'], ['late', '🌅', 'Come late'], ['shift', '🕐', 'Part shift']];
+const offParts = (barberId, date) => (db.timeOff || []).filter(g => g.barberId === barberId).flatMap(g => g.parts.filter(p => p.date === date));
+const offGroupsOn = date => (db.timeOff || []).filter(g => g.dates.includes(date) && (isBarber() || st.oBarber === 'all' || g.barberId === st.oBarber));
+function offText(g, date) {
+  const p = g.parts.filter(x => !date || x.date === date);
+  const t = m => shortTime(Math.min(m, 1439));
+  const days = g.dates.length > 1 ? `${dateLabel(g.dates[0]).split(',')[0]} – ${dateLabel(g.dates[g.dates.length - 1]).split(',')[0]}` : '';
+  return g.kind === 'leave' ? (date || !days ? 'On leave all day' : `On leave · ${days}`)
+    : g.kind === 'block' ? `Blocked ${t(p[0].start)} – ${t(p[0].end)}`
+    : g.kind === 'early' ? `Leaving at ${t(p[0].start)}`
+    : g.kind === 'late' ? `Starts at ${t(p[0].end)}`
+    : `Works ${t(p[0].end)} – ${t(p[1]?.start ?? 1440)} only`;
+}
+function offRow(g, date) {
+  const k = TO_KINDS.find(x => x[0] === g.kind) || TO_KINDS[1];
+  const b = db.team.find(x => x.id === g.barberId);
+  return `<div class="off-row"><span class="off-ic">${k[1]}</span><div class="grow" style="min-width:0"><b class="ellipsis">${isOwner() && b ? esc(b.name) + ' · ' : ''}${offText(g, date)}</b>${!date ? `<small>${g.dates.length > 1 ? '' : dateLabel(g.dates[0]) + ' · '}${k[2]}${g.note ? ' · ' + esc(g.note) : ''}</small>` : g.note ? `<small>${esc(g.note)}</small>` : ''}</div><button class="mini-btn" data-act="delTimeOff" data-id="${g.id}" aria-label="Remove">${ic('x', 'sm')}</button></div>`;
+}
+const to = { kind: 'leave' };
+function timeOffHTML() {
+  const s = staffSalon();
+  const dates = Array.from({ length: 31 }, (_, i) => addDays(todayKey(), i));
+  const dateSel = (name, val) => `<select name="${name}">${dates.map(k => `<option value="${k}" ${k === val ? 'selected' : ''}>${dateLabel(k)}</option>`).join('')}</select>`;
+  const time = (name, label, val) => `<div class="field"><label>${label}</label><input class="input" type="time" step="900" name="${name}" value="${val}" required/></div>`;
+  const team = isOwner() ? db.team.filter(b => b.active) : [];
+  const mine = (db.timeOff || []).filter(g => isBarber() || st.oBarber === 'all' || g.barberId === st.oBarber);
+  return `<form data-form="timeOff">
+    ${isOwner() ? `<div class="field"><label>Barber</label><select name="barberId">${team.map(b => `<option value="${b.id}" ${b.id === (to.barberId || (st.oBarber !== 'all' ? st.oBarber : '')) ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select></div>` : ''}
+    <div class="field"><label>What</label><div class="check-chips">${TO_KINDS.map(([k, e, l]) => `<button type="button" class="chip ${to.kind === k ? 'on' : ''}" data-act="toKind" data-k="${k}">${e} ${l}</button>`).join('')}</div></div>
+    ${to.kind === 'leave' ? `<div class="grid2"><div class="field"><label>From</label>${dateSel('date', st.oDate)}</div><div class="field"><label>Until</label>${dateSel('toDate', st.oDate)}</div></div>`
+      : `<div class="field"><label>Date</label>${dateSel('date', st.oDate)}</div>`}
+    ${to.kind === 'block' ? `<div class="grid2">${time('from', 'From', '14:00')}${time('to', 'To', '15:00')}</div>`
+      : to.kind === 'shift' ? `<div class="grid2">${time('from', 'Works from', s.open)}${time('to', 'Until', '14:00')}</div>`
+      : to.kind === 'early' ? time('from', 'Leaving at', '18:00')
+      : to.kind === 'late' ? time('to', 'Starting at', '11:00') : ''}
+    <div class="field"><label>Note <span class="muted">(optional, only the salon sees it)</span></label><input class="input" name="note" maxlength="60" placeholder="e.g. Family function"/></div>
+    <p class="hint">Customers can't book ${isOwner() ? 'this barber' : 'you'} in this time. Other barbers stay bookable.</p>
+    <button class="btn block mt8" type="submit">${ic('check', 'sm')} Save time off</button>
+  </form>
+  ${mine.length ? `<div class="section-head" style="margin-top:22px"><h2 style="font-size:16px">Coming up</h2></div>${mine.map(g => offRow(g)).join('')}` : ''}`;
+}
+const rerenderTimeOff = () => { const b = $('#toBox'); if (b) b.innerHTML = timeOffHTML(); };
+
+/** Upcoming bookings (from now on), grouped by day, with each day's time off. */
+function upcomingHTML(list) {
+  const today = todayKey();
+  const up = list.filter(b => b.status === 'confirmed' && (b.date > today || (b.date === today && (isRunning(b) || b.start + b.duration > nowMin()))))
+    .sort((a, b) => (a.date + pad(a.start)).localeCompare(b.date + pad(b.start)));
+  const days = [...new Set([...up.map(b => b.date), ...(db.timeOff || []).flatMap(g => g.dates)])].filter(d => d >= today).sort();
+  const blocks = days.map(d => {
+    const bks = up.filter(b => b.date === d), offs = offGroupsOn(d);
+    if (!bks.length && !offs.length) return '';
+    return `<div class="day-head"><b>${d === today ? 'Today' : dateLabel(d)}</b><span>${bks.length} booking${bks.length === 1 ? '' : 's'}</span></div>${offs.map(g => offRow(g, d)).join('')}${bks.map(staffBookingRow).join('')}`;
+  }).join('');
+  return blocks || `<div class="empty"><div class="e">🗓️</div><h3>No upcoming bookings</h3><p>New bookings will show here.</p></div>`;
+}
+
 function staffList() {
   return db.staffBookings.filter(b => st.oBarber === 'all' || isBarber() || b.barberId === st.oBarber);
 }
@@ -1012,9 +1070,13 @@ function viewStaffDashboard() {
       <div class="stat hl"><small>${st.oDate === today ? 'Today' : dateLabel(st.oDate)}</small><b>${active.length} <span style="font-size:13px;font-weight:600;opacity:.8">booking${active.length === 1 ? '' : 's'}</span></b></div>
       <div class="stat"><small>Done · earned</small><b>${done.length} · ${inr(done.reduce((a, b) => a + b.total, 0))}</b></div>
     </div>
-    <div class="section-head"><h2>${isBarber() ? 'My queue' : 'Schedule'}</h2><span>${waiting.length} waiting</span></div>
-    <div class="scroll-x" style="margin-bottom:14px">${dates.map(k => { const d = parseKey(k); const n = list.filter(b => b.date === k && b.status !== 'cancelled').length; return `<button class="date-chip ${st.oDate === k ? 'on' : ''}" data-act="oDate" data-d="${k}"><small>${k === today ? 'Today' : DAYS[d.getDay()]}</small><b>${d.getDate()}</b><small style="font-size:10px">${n ? n + ' bk' : '·'}</small></button>`; }).join('')}</div>
-    ${dayBks.length ? dayBks.map(staffBookingRow).join('') : `<div class="empty"><div class="e">☕</div><h3>No bookings</h3><p>${s.closedDays.includes(parseKey(st.oDate).getDay()) ? 'Salon is closed on this day.' : 'Nothing scheduled for this day yet.'}</p></div>`}
+    <div class="section-head"><h2>${isBarber() ? 'My queue' : 'Schedule'}</h2><button class="link-btn" data-act="timeOffSheet">${ic('clock', 'sm')} Time off</button></div>
+    <div class="seg" style="margin-bottom:14px"><button class="${st.oView !== 'upcoming' ? 'on' : ''}" data-act="oView" data-v="day">By day</button><button class="${st.oView === 'upcoming' ? 'on' : ''}" data-act="oView" data-v="upcoming">Upcoming (${list.filter(b => b.status === 'confirmed' && (b.date > today || (b.date === today && (isRunning(b) || b.start + b.duration > nowMin())))).length})</button></div>
+    ${st.oView === 'upcoming' ? upcomingHTML(list) : `
+    <div class="scroll-x" style="margin-bottom:14px">${dates.map(k => { const d = parseKey(k); const n = list.filter(b => b.date === k && b.status !== 'cancelled').length; const off = offGroupsOn(k).some(g => g.kind === 'leave'); return `<button class="date-chip ${st.oDate === k ? 'on' : ''}" data-act="oDate" data-d="${k}"><small>${k === today ? 'Today' : DAYS[d.getDay()]}</small><b>${d.getDate()}</b><small style="font-size:10px">${n ? n + ' bk' : off ? '🌴' : '·'}</small></button>`; }).join('')}</div>
+    <p class="muted small" style="margin:-4px 0 10px">${waiting.length} waiting</p>
+    ${offGroupsOn(st.oDate).map(g => offRow(g, st.oDate)).join('')}
+    ${dayBks.length ? dayBks.map(staffBookingRow).join('') : `<div class="empty"><div class="e">☕</div><h3>No bookings</h3><p>${s.closedDays.includes(parseKey(st.oDate).getDay()) ? 'Salon is closed on this day.' : 'Nothing scheduled for this day yet.'}</p></div>`}`}
   </div>
   <button class="fab wide" data-act="walkinSheet" aria-label="Add walk-in">${ic('plus')} Walk-in</button>
   ${tabbar('owner', 'dashboard')}`;
@@ -1061,7 +1123,8 @@ function walkinTimes(s, barberId, date, duration) {
   const isToday = date === todayKey(), gap = s.gap || 0;
   const mine = db.staffBookings.filter(b => b.barberId === barberId && b.date === date);
   const windows = g => mine.map(b => busyWindowOf(b, g)).filter(Boolean);
-  const withGap = windows(gap), noGap = windows(0);
+  const offs = offParts(barberId, date);
+  const withGap = windows(gap).concat(offs), noGap = windows(0).concat(offs);
   const freeAt = (t, g, ws) => !ws.some(w => t < w.end && w.start < t + duration + g);
   const out = [];
   const nowRounded = Math.ceil(nowMin() / 5) * 5;
@@ -1529,6 +1592,18 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   },
   oDate: el => { st.oDate = el.dataset.d; render(); },
   oBarber: el => { st.oBarber = el.dataset.id; render(); },
+  oView: el => { st.oView = el.dataset.v; render(); },
+  timeOffSheet: () => {
+    to.kind = 'leave'; to.barberId = isOwner() && st.oBarber !== 'all' ? st.oBarber : null;
+    if (isOwner() && !db.team.some(b => b.active)) return toast('Add a barber first');
+    openSheet(`<h2>Time off</h2><p class="sub">Leave, a blocked time, leaving early, coming late or a part shift. Only ${isOwner() ? 'that barber' : 'you'} will be blocked.</p><div id="toBox">${timeOffHTML()}</div>`);
+  },
+  toKind: el => { const f = el.closest('form'); if (f?.barberId) to.barberId = f.barberId.value; to.kind = el.dataset.k; rerenderTimeOff(); },
+  delTimeOff: async el => {
+    if (!confirm('Remove this time off? Customers will be able to book that time again.')) return;
+    const r = await api(`/staff/time-off/${el.dataset.id}`, { method: 'DELETE' });
+    db.timeOff = r.timeOff; await reload(); rerenderTimeOff(); toast('Time off removed');
+  },
   salesDays: el => { st.salesDays = +el.dataset.d; render(); },
   startBk: async el => {
     const r = await api(`/staff/bookings/${el.dataset.id}/start`, { method: 'POST' });
@@ -1754,6 +1829,16 @@ const F = {
   cancelStaff: async (f, fd) => {
     await api(`/staff/bookings/${f.dataset.id}/status`, { method: 'POST', body: { status: 'cancelled', reason: String(fd.get('reason') || '').trim(), rejected: !!f.dataset.reject } });
     closeSheet(); await reload(); toast(f.dataset.reject ? 'Booking rejected – the customer has been told' : 'Appointment cancelled');
+  },
+  timeOff: async (f, fd) => {
+    const body = { barberId: fd.get('barberId'), kind: to.kind, date: fd.get('date'), toDate: fd.get('toDate'), from: fd.get('from'), to: fd.get('to'), note: fd.get('note') };
+    let r = await api('/staff/time-off', { method: 'POST', body });
+    if (r.ok === false) {
+      const list = r.clashes.map(k => `• ${dateLabel(k.date).split(',')[0]} ${shortTime(k.start)} – ${k.customerName}`).join('\n');
+      if (!confirm(`${r.clashes.length} booking${r.clashes.length > 1 ? 's are' : ' is'} already in this time:\n${list}\n\nSave the time off anyway? These bookings stay – please call the customers to move or cancel them.`)) return;
+      r = await api('/staff/time-off', { method: 'POST', body: { ...body, force: true } });
+    }
+    db.timeOff = r.timeOff; await reload(); rerenderTimeOff(); toast(r.kept ? '✅ Saved · remember to call the customers' : '✅ Time off saved');
   },
   walkin: async () => {
     const name = wk.name.trim(); const phone = cleanPhone(wk.phone);
