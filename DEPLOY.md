@@ -8,7 +8,7 @@ TrimSlot runs as **one Node.js process** behind **Caddy** (HTTPS) on a small Lin
 - [ ] **Brevo** account for email (see "Email for invite booking" below). Phase 1.5 customers (who book with a salon code) sign in by email, so without it customers can't book.
 - [ ] MSG91 account with a **DLT-approved OTP template** (`##otp##` variable) – only needed for Phase 2 (customers signing in with their mobile number).
 - [ ] The final Privacy Policy and Terms text in `legal/privacy.html` and `legal/terms.html` (replace every `[...]`).
-- [ ] The admin mobile number(s) for approving salons.
+- [ ] The admin mobile number(s): they open the Kyoo dashboard and add every salon (salons can't sign up themselves).
 
 ## 2. Install
 
@@ -39,7 +39,7 @@ sudo nano /etc/trimslot.env
 | `APP_SECRET` | long random string | Protects OTP codes and sessions. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `DATA_DIR` | `/var/lib/trimslot` | Database, keys and backups – on the server's persistent disk |
 | `TRUST_PROXY` | `1` | Caddy sits in front; needed for the OTP limit per visitor |
-| `ADMIN_PHONES` | your mobile(s) | Who can approve salons at `#/admin` |
+| `ADMIN_PHONES` | your mobile(s) | Who can use the Kyoo dashboard at `#/admin`: add salons, see all numbers, salons and customers. Give them a password with `scripts/set-password.js` |
 | `SMS_PROVIDER`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | from MSG91 | OTP SMS |
 | `MSG91_DELAY_/CANCEL_/REMINDER_TEMPLATE_ID` | optional | SMS copies of alerts; in-app and phone alerts work without them |
 | `VAPID_SUBJECT` | `mailto:you@yourdomain.in` | Contact for phone-alert services |

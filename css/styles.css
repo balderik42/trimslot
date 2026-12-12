@@ -659,3 +659,14 @@ a.menu-item { color: inherit; text-decoration: none; }
 .k-hero .e { font-size: 44px; }
 .k-hero h1 { font-size: 24px; font-weight: 800; margin-top: 8px; }
 .k-hero p { color: var(--muted); margin-top: 6px; }
+
+/* Kyoo dashboard */
+.admin .stats { margin-top: 10px; }
+.admin-stats td + td + td + td { width: 64px; }
+.admin-salon h3, .admin-cust h3 { font-size: 16px; font-weight: 800; }
+.mini-stats { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
+.mini-stats b { color: var(--ink); }
+.admin-cust p { margin-top: 4px; word-break: break-all; }
+.sheet-h { font-size: 15px; font-weight: 800; margin: 16px 0 6px; }
+.ln-row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.ln-row small { color: var(--muted); text-align: right; }
