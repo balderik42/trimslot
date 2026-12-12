@@ -1231,7 +1231,7 @@ function viewStaffProfile() {
     <h1 class="page-title">Profile</h1>
     <div class="card">
       ${me ? `<div id="photoBox">${photoPicker(me, 'selfPhoto')}</div><div class="mt16"><h2 style="font-size:20px;font-weight:800">${esc(me.name)}</h2><p class="muted small">+91 ${esc(u.phone)} · Barber at ${esc(s.name)}</p>${ratingHTML(barberRating(me.id), true)}</div>`
-        : `<div class="profile-head">${avatar(u.name || 'Owner', 'lg')}<div><h2>${esc(u.name || 'Salon owner')}</h2><p class="muted small">+91 ${esc(u.phone)}</p><p class="muted xs mt8">Owner · ${esc(s.name)}</p></div></div>`}
+        : `<div class="profile-head no-avatar"><div><h2>${esc(u.name || 'Salon owner')}</h2><p class="muted small">+91 ${esc(u.phone)}</p><p class="muted xs mt8">Owner · ${esc(s.name)}</p></div></div>`}
     </div>
     <div class="card" style="padding:4px 16px">
       ${me ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>${alertsMenuItem()}` : ''}
