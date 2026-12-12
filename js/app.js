@@ -1032,6 +1032,14 @@ function viewOwnerLogin() {
     ${dev ? `<button class="link block center mt16" data-act="usePin">Back to PIN sign-in</button>` : ''}
     ${demo}</div>`;
 }
+/** Signed in, but this number isn't linked to a salon (salons are added by Kyoo). */
+function viewNoSalon() {
+  return `<div class="screen no-tab"><div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
+    <div class="empty" style="margin-top:8vh"><div class="e">💈</div><h3>No salon on this number</h3>
+    <p>+91 ${esc(ui.user.phone || '')} isn't linked to a salon on Kyoo.</p>
+    <p class="mt8"><b>Barbers:</b> ask your salon owner to add this number to your barber profile and give you a password.<br/><b>Salon owners:</b> contact the Kyoo team – we add your salon for you.</p>
+    <button class="btn mt16" data-act="shopSignOut">Sign out</button></div></div>`;
+}
 /** First sign-in with a password Kyoo set: the owner chooses their own. */
 function viewNewPassword() {
   return `<div class="screen no-tab">
@@ -1095,7 +1103,7 @@ async function afterShopLogin(r) {
 }
 function goStaffHome(r) {
   st.usePassword = false; st.bizTab = 'login';
-  go(r.role ? '#/o/dashboard' : r.isAdmin ? '#/admin' : '#/o/setup'); render();
+  go(r.role ? '#/o/dashboard' : r.isAdmin ? '#/admin' : cfg.selfSignup ? '#/o/setup' : '#/o/nosalon'); render();
 }
 
 const mapsUrl = (lat, lng) => `https://www.google.com/maps?q=${(+lat).toFixed(6)},${(+lng).toFixed(6)}`;
@@ -1747,7 +1755,11 @@ function render() {
     else if (!ui.user.phone) html = viewEmailOnShop();     // signed in as an email customer (invite link)
     else if (ui.user.mustChangePassword || page === 'newpw') { if (!ui.user.mustChangePassword) return go('#/o/dashboard'); if (page !== 'newpw') return go('#/o/newpw'); html = viewNewPassword(); }
     else if (page === 'setpin') html = viewSetPin();
-    else if (!ui.role || !staffSalon()) { if (page !== 'setup') return go('#/o/setup'); html = viewOwnerSetup(); }
+    else if (!ui.role || !staffSalon()) {
+      if (ui.isAdmin) return go('#/admin');                     // Kyoo team without a salon of their own
+      if (!cfg.selfSignup) { if (page !== 'nosalon') return go('#/o/nosalon'); html = viewNoSalon(); }   // salons are added by Kyoo
+      else { if (page !== 'setup') return go('#/o/setup'); html = viewOwnerSetup(); }
+    }
     else {
       const v = { dashboard: viewStaffDashboard, sales: viewSales, profile: viewStaffProfile, ...(isOwner() ? { manage: viewOwnerManage } : {}) }[page];
       if (!v) return go('#/o/dashboard');
