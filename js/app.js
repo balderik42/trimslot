@@ -1538,6 +1538,27 @@ function adminAddHTML() {
       <button class="btn block mt8" type="submit">${ic('plus', 'sm')} Add salon</button>
     </form></div>`;
 }
+/** Delete a salon: shows what goes, blocks while customers have upcoming bookings, asks for the name. */
+function adminDeleteSheet(d) {
+  const s = d.salon, k = d.counts;
+  if (k.upcoming) return `<h2>Can't delete ${esc(s.name)} yet</h2>
+    <p class="sub">Customers have <b>${k.upcoming}</b> upcoming booking${k.upcoming > 1 ? 's' : ''} or waiting request${k.upcoming > 1 ? 's' : ''} here.</p>
+    <p class="small">${s.approved ? 'Hide the salon first so no new bookings come in. Then a' : 'A'}sk the owner to cancel those bookings (customers are told), or wait until they are done. Then delete.</p>
+    ${s.approved ? `<button class="btn block mt16" data-act="adminApprove" data-id="${s.id}" data-v="0">Hide ${esc(s.name)} now</button>` : ''}
+    <button class="btn ghost block mt8" data-act="closeSheet">Close</button>`;
+  return `<h2>Delete ${esc(s.name)}?</h2>
+    <p class="sub">This removes the salon for good. It can't be undone.</p>
+    <div class="summary">
+      <div class="ln"><span>Bookings (all, incl. history)</span><b>${k.bookings}</b></div>
+      <div class="ln"><span>Barbers · services</span><b>${k.barbers} · ${k.services}</b></div>
+      <div class="ln"><span>Reviews</span><b>${k.ratings}</b></div>
+      <div class="ln"><span>Customers who added it</span><b>${d.customers}</b></div>
+    </div>
+    <p class="small">Also deleted: time off, photo and the salon code ${esc(s.code)}. The owner's account (+91 ${esc(d.owner.phone)}) and the barbers' accounts stay, without a salon. If you only want it off Kyoo for now, use <b>Hide</b> instead.</p>
+    <form data-form="adminDeleteSalon" data-id="${s.id}" class="mt16">
+      <div class="field"><label>Type the salon's name to confirm: <b>${esc(s.name)}</b></label><input class="input" name="confirmName" autocomplete="off" required/></div>
+      <button class="btn danger block" type="submit">Delete ${esc(s.name)} for good</button></form>`;
+}
 function adminSalonSheet(d) {
   const s = d.salon, o = d.owner;
   return `<h2>${esc(s.name)}</h2><p class="sub">${esc(s.address)}, ${esc(s.city)} · code <b>${esc(s.code)}</b> · ${s.approved ? 'Live' : 'Hidden'}</p>
@@ -1554,7 +1575,8 @@ function adminSalonSheet(d) {
     <h3 class="sheet-h">Services (${d.services.length})</h3>
     ${d.services.map(v => `<div class="ln-row"><span>${esc(v.name)}</span><small>${durLabel(v.duration)} · ${inr(v.price)}</small></div>`).join('') || '<p class="muted small">None yet</p>'}
     <h3 class="sheet-h">Latest bookings</h3>
-    ${d.bookings.map(b => `<div class="ln-row"><span>${dateLabel(b.date).split(',')[0]} ${timeLabel(b.start)} · ${esc(b.customerName)}</span><small>${esc(b.services.map(v => v.name).join(', '))} · ${inr(b.total)} · ${statusLabel(b.status)}</small></div>`).join('') || '<p class="muted small">No bookings yet</p>'}`;
+    ${d.bookings.map(b => `<div class="ln-row"><span>${dateLabel(b.date).split(',')[0]} ${timeLabel(b.start)} · ${esc(b.customerName)}</span><small>${esc(b.services.map(v => v.name).join(', '))} · ${inr(b.total)} · ${statusLabel(b.status)}</small></div>`).join('') || '<p class="muted small">No bookings yet</p>'}
+    <button class="btn danger block mt24" data-act="adminDeleteSalon" data-id="${s.id}">${ic('x', 'sm')} Delete salon</button>`;
 }
 
 function viewSales() {
@@ -1821,11 +1843,13 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   adminRefresh: () => { adminData.at = 0; adminCust.at = 0; render(); },
   aTab: el => { st.aTab = el.dataset.t; render(); },
   adminSalon: async el => { const d = await api('/admin/salons/' + el.dataset.id); openSheet(adminSalonSheet(d)); },
+  adminDeleteSalon: async el => { const d = await api('/admin/salons/' + el.dataset.id); openSheet(adminDeleteSheet(d)); },
   adminSignOut: async () => { if (!confirm('Sign out?')) return; await logout(); go('#/o/login'); render(); },
   adminApprove: async el => {
     const on = el.dataset.v === '1';
     const s = adminData.salons.find(x => x.id === el.dataset.id);
     if (!on && !confirm(`Hide ${s.name}? Customers won't see it until you approve it again.`)) return;
+    closeSheet();
     await api(`/admin/salons/${el.dataset.id}/approve`, { method: 'POST', body: { approved: on } });
     toast(on ? `${s.name} is live` : `${s.name} hidden`);
     await loadPublic(); await loadAdmin();
@@ -2227,6 +2251,11 @@ const F = {
     if (!/^\d{6}$/.test(code)) return toast('The salon code has 6 digits, e.g. 482913');
     if (!ui.user || !token) { my.pendingCode = code; ui.mode = 'k'; saveUI(); return go('#/k'); }
     return addSalonCode(code).then(s => { f.reset(); toast(`${s.name} added`); go('#/k/salon/' + s.id); });
+  },
+  adminDeleteSalon: async (f, fd) => {
+    const r = await api(`/admin/salons/${f.dataset.id}/delete`, { method: 'POST', body: { confirmName: String(fd.get('confirmName') || '').trim() } });
+    closeSheet(); adminData.at = 0; adminCust.at = 0; render();
+    toast(`${r.deleted.name} deleted`);
   },
   aCustSearch: (f, fd) => { adminCust.q = String(fd.get('q') || '').trim(); adminCust.at = 0; adminCust.list = []; render(); },
   adminAddSalon: async (f, fd) => {

@@ -755,6 +755,7 @@ route('GET', '/api/admin/salons/:id', { auth: true }, ctx => {
     barbers: db.prepare(`SELECT ${BARBER_COLS} FROM barbers WHERE salon_id = ? AND deleted = 0`).all(s.id).map(r => barberOut(r, svcMap, true)),
     services: db.prepare('SELECT * FROM services WHERE salon_id = ? AND deleted = 0 ORDER BY rowid').all(s.id).map(serviceOut),
     customers: db.prepare('SELECT COUNT(*) n FROM customer_salons WHERE salon_id = ?').get(s.id).n,
+    counts: salonCounts(s.id),
     bookings: db.prepare(`${BOOKING_SELECT} WHERE b.salon_id = ? ORDER BY b.created_at DESC LIMIT 40`).all(s.id).map(bookingOut),
   };
 });
@@ -775,6 +776,42 @@ route('GET', '/api/admin/customers', { auth: true }, ctx => {
     ORDER BY u.created_at DESC LIMIT 300`).all(q, like, like, like, like);
   return { customers: rows.map(r => ({ id: r.id, name: r.name, email: r.email, phone: r.phone, contactPhone: r.contact_phone, joined: r.created_at,
     bookings: r.bookings, visits: r.visits, noShows: r.noshows, lastBookingAt: r.last_booking, salons: r.salons || '' })) };
+});
+
+/** What deleting a salon would remove, and what blocks it (upcoming bookings / open requests). */
+function salonCounts(salonId) {
+  const n = U.istNow();
+  const q = (sql, ...a) => db.prepare(sql).get(salonId, ...a).n;
+  return {
+    bookings: q('SELECT COUNT(*) n FROM bookings WHERE salon_id = ?'),
+    upcoming: q(`SELECT COUNT(*) n FROM bookings WHERE salon_id = ? AND started_at IS NULL AND (status = 'confirmed' OR (status = 'requested' AND hold_until > ?))
+      AND (date > ? OR (date = ? AND start + duration > ?))`, Date.now(), n.date, n.date, n.min),
+    ratings: q('SELECT COUNT(*) n FROM ratings WHERE salon_id = ?'),
+    barbers: q('SELECT COUNT(*) n FROM barbers WHERE salon_id = ? AND deleted = 0'),
+    services: q('SELECT COUNT(*) n FROM services WHERE salon_id = ? AND deleted = 0'),
+  };
+}
+/** Kyoo deletes a salon for good: the salon, its barbers, services, bookings, ratings, time off, photo and code.
+    Refused while customers have upcoming bookings or waiting requests there (hide it, and cancel those first).
+    The owner's account stays (it then shows "No salon on this number"); barbers' accounts stay too.
+    The salon's name must be typed to confirm. */
+route('POST', '/api/admin/salons/:id/delete', { auth: true }, ctx => {
+  requireAdmin(ctx);
+  const s = getSalon(ctx.params.id); if (!s) throw new HttpError(404, 'Salon not found');
+  if (String(ctx.body.confirmName || '').trim().toLowerCase() !== s.name.trim().toLowerCase()) throw new HttpError(400, 'Type the salon’s name exactly to confirm');
+  const k = salonCounts(s.id);
+  if (k.upcoming) throw new HttpError(409, `${s.name} has ${k.upcoming} upcoming booking${k.upcoming > 1 ? 's' : ''} or waiting request${k.upcoming > 1 ? 's' : ''}. Hide the salon first, and let the owner cancel them (customers are told), then delete.`);
+  const barberPhones = db.prepare("SELECT phone FROM barbers WHERE salon_id = ? AND phone IS NOT NULL AND phone != ''").all(s.id).map(b => b.phone);
+  tx(() => {
+    const ids = sql => `(SELECT id FROM ${sql} WHERE salon_id = ?)`;
+    db.prepare(`DELETE FROM notifications WHERE booking_id IN ${ids('bookings')}`).run(s.id);
+    db.prepare(`DELETE FROM barber_services WHERE barber_id IN ${ids('barbers')} OR service_id IN ${ids('services')}`).run(s.id, s.id);
+    for (const t of ['ratings', 'bookings', 'time_off', 'customer_salons', 'salon_photos', 'barbers', 'services']) db.prepare(`DELETE FROM ${t} WHERE salon_id = ?`).run(s.id);
+    db.prepare('DELETE FROM salons WHERE id = ?').run(s.id);
+  });
+  for (const p of barberPhones) forgetPhone(p);    // barbers are signed out (their accounts stay, with no salon)
+  console.log(`[admin] salon deleted: ${s.name} (${s.id}) by ${ctx.user.phone} – ${k.bookings} bookings, ${k.barbers} barbers, ${k.services} services`);
+  return { ok: true, deleted: { name: s.name, ...k } };
 });
 
 route('POST', '/api/admin/salons/:id/approve', { auth: true }, ctx => {
