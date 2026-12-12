@@ -653,3 +653,9 @@ a.menu-item { color: inherit; text-decoration: none; }
 .salon-code { display: flex; gap: 6px; margin-top: 10px; cursor: pointer; }
 .salon-code span { flex: 1; height: 54px; border-radius: 12px; background: var(--ink); color: var(--lime); display: grid; place-items: center; font-size: 26px; font-weight: 800; }
 .screen .code-box { margin-top: 18px; }
+
+/* customer app (My salons) */
+.k-hero { text-align: center; margin: 4vh 0 18px; }
+.k-hero .e { font-size: 44px; }
+.k-hero h1 { font-size: 24px; font-weight: 800; margin-top: 8px; }
+.k-hero p { color: var(--muted); margin-top: 6px; }

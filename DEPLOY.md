@@ -119,7 +119,7 @@ Keep a separate safe copy of `/var/lib/trimslot/.secret` and `/var/lib/trimslot/
 ## 7. Check before telling shops
 
 - [ ] `https://yourdomain.in` opens with a padlock, and `/privacy` and `/terms` show the final text.
-- [ ] In **My salon → Details**, note the salon code. On your phone open the site, tap "Book with your salon's code", type it, and sign in with your email – the sign-in code arrives by email (not shown on screen).
+- [ ] In **My salon → Details**, note the salon code. On your phone open the site, tap "Book at my salon", sign in with your email – the sign-in code arrives by email (not shown on screen) – and add the salon with its code.
 - [ ] Send a request, accept it from the salon's dashboard, and check the confirmation email and the WhatsApp button.
 - [ ] Phase 2 only: sign in with your own number – the OTP arrives by SMS (not shown on screen).
 - [ ] Profile shows **TrimSlot admin**; create a test salon with a second number, approve it in admin, book it, then hide or delete it.

@@ -203,26 +203,32 @@ async function api(path, { method = 'GET', body } = {}) {
 async function loadPublic() {
   const d = await api('/bootstrap');
   Object.assign(db, { salons: d.salons, barbers: d.barbers, services: d.services, ratings: d.ratings, busy: d.busy });
-  if (inv.data && !inv.data.notOpen) mergeInvite();
+  my.salons.forEach(mergeSalonPayload);
 }
 
-/* ---- invite link (#/s/<token>): one salon's booking page for its own customers (Phase 1.5) ---- */
-const inv = { token: null, data: null, error: null, loading: false };
-const inviteMode = () => location.hash.startsWith('#/s/');
-const invHref = (sub = '') => `#/s/${inv.token}${sub ? '/' + sub : ''}`;
-async function loadInvite(token) {
-  if (inv.token !== token) Object.assign(inv, { token, data: null, error: null });
-  inv.loading = true;
-  try { inv.data = await api('/invite/' + encodeURIComponent(token)); inv.error = null; if (!inv.data.notOpen) mergeInvite(); }
-  catch (e) { inv.data = null; inv.error = e.status === 404 ? 'gone' : e.message; }
-  finally { inv.loading = false; }
-}
-function mergeInvite() {
-  const d = inv.data, sid = d.salon.id;
+/* ---- Customer app, Phase 1.5 (#/k): sign in with email first, add salons with their code ("My salons"),
+   book there (a request the salon accepts). Customers see only the salons they added. ---- */
+const my = { salons: [], loaded: false, pendingCode: null };
+const inviteMode = () => /^#\/(k|s)(\/|$)/.test(location.hash);
+const invHref = (sub = '') => '#/k' + (sub ? '/' + sub : '');
+function mergeSalonPayload(d) {
+  const sid = d.salon.id;
   const upsert = (list, items) => items.forEach(x => { const i = list.findIndex(y => y.id === x.id); if (i >= 0) list[i] = x; else list.push(x); });
   upsert(db.salons, [d.salon]); upsert(db.barbers, d.barbers); upsert(db.services, d.services);
   db.ratings = db.ratings.filter(r => r.salonId !== sid).concat(d.ratings);
   db.busy = db.busy.filter(b => b.salonId !== sid).concat(d.busy);
+}
+async function loadMySalons() {
+  if (!token || !ui.user || !cfg.inviteBooking) { my.salons = []; my.loaded = !!cfg.inviteBooking; return; }
+  const r = await api('/my/salons');
+  my.salons = r.salons; my.loaded = true; r.salons.forEach(mergeSalonPayload);
+}
+/** Add a salon by its code; returns the salon. */
+async function addSalonCode(code) {
+  const d = await api('/my/salons', { method: 'POST', body: { code } });
+  mergeSalonPayload(d);
+  if (!my.salons.some(x => x.salon.id === d.salon.id)) my.salons.push(d);
+  return d.salon;
 }
 async function loadMine() { db.mine = token ? (await api('/my/bookings')).bookings : []; }
 async function loadStaff() {
@@ -249,12 +255,12 @@ async function loadNotifications(alert) {
     }
   }
 }
-async function refreshAll(alert) { await loadPublic(); await Promise.all([loadMine(), loadStaff(), loadNotifications(alert)]); }
+async function refreshAll(alert) { await loadPublic(); await Promise.all([loadMine(), loadStaff(), loadNotifications(alert), loadMySalons()]); }
 function setSession(r) {
   if (r.token) setToken(r.token);
   ui.user = r.user; ui.role = r.role || null; ui.roleSalonId = r.salonId || null; ui.barberId = r.barberId || null; ui.isAdmin = !!r.isAdmin; saveUI();
 }
-function clearUser() { ui.user = null; ui.role = null; ui.isAdmin = false; ui.roleSalonId = null; ui.barberId = null; saveUI(); db.mine = []; db.staffBookings = []; db.team = []; db.notifications = []; }
+function clearUser() { my.salons = []; ui.user = null; ui.role = null; ui.isAdmin = false; ui.roleSalonId = null; ui.barberId = null; saveUI(); db.mine = []; db.staffBookings = []; db.team = []; db.notifications = []; }
 
 let ui = Object.assign({ mode: null, loc: null, user: null, role: null, roleSalonId: null, barberId: null, isAdmin: false, askedLoc: false }, (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (e) { return {}; } })());
 const saveUI = () => localStorage.setItem(UI_KEY, JSON.stringify(ui));
@@ -395,12 +401,12 @@ const kyooLockup = () => '<svg class="lockup" viewBox="220 80 1096 750" role="im
    VIEWS – common
    ========================================================= */
 /** "Book with your salon's code": the code the salon tells its customers (6 digits). */
-function codeBoxHTML(msg = '') {
+function codeBoxHTML(msg = '', title = "Book with your salon's code") {
   return `<form class="code-box" data-form="salonCode">
-    <h3>Book with your salon's code</h3>
+    <h3>${esc(title)}</h3>
     <p>Ask your salon for their 6-digit Kyoo code, then type it here.</p>
     ${msg ? `<p class="code-err">${esc(msg)}</p>` : ''}
-    <div class="code-row"><input class="input code-input" name="code" maxlength="9" inputmode="numeric" pattern="[0-9 -]*" autocomplete="off" spellcheck="false" placeholder="e.g. 482913" required/>
+    <div class="code-row"><input class="input code-input" name="code" maxlength="9" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="e.g. 482913" required/>
     <button class="btn" type="submit">Go ${ic('right', 'sm')}</button></div>
   </form>`;
 }
@@ -415,7 +421,9 @@ function viewLanding() {
     ${cfg.customersOpen ? `<button class="role-card primary" data-act="setMode" data-mode="customer">
       <span class="ic">💇</span><span class="grow"><h3>Book an appointment</h3><p>Find salons near you, choose services & book a slot</p></span>${ic('right')}
     </button>` : cfg.inviteBooking ? '' : `<div class="role-card soon"><span class="ic">💇</span><span class="grow"><h3>Booking opens soon</h3><p>Salons in Kondotty are joining Kyoo now. Customer booking starts shortly.</p></span></div>`}
-    ${cfg.inviteBooking ? codeBoxHTML() : ''}
+    ${cfg.inviteBooking && !cfg.customersOpen ? `<button class="role-card primary" data-act="setMode" data-mode="k">
+      <span class="ic">💇</span><span class="grow"><h3>Book at my salon</h3><p>Sign in with your email, add your salon with its code and book a time</p></span>${ic('right')}
+    </button>` : ''}
     <button class="role-card" data-act="setMode" data-mode="owner">
       <span class="ic alt">💈</span><span class="grow"><h3>I own or work at a salon</h3><p>Owners manage the salon · barbers see their queue & sales</p></span>${ic('right')}
     </button>
@@ -509,7 +517,7 @@ function salonCard(s, d, r) {
   </article>`;
 }
 
-const bookHref = id => (inviteMode() ? invHref('book') : '#/c/book/' + id);
+const bookHref = id => (inviteMode() ? '#/k/book/' + id : '#/c/book/' + id);
 function viewSalon(id) {
   const s = salonById(id); if (!s) return viewNotFound();
   const r = salonRating(s.id); const d = inviteMode() ? null : distanceTo(s); const open = isOpenNow(s);
@@ -519,7 +527,7 @@ function viewSalon(id) {
   const cart = cartTotals(s.id);
   return `<div class="screen flush no-tab">
     <div class="cover detail-cover${s.photo ? ' has-photo' : ''}" style="--h:${s.hue};margin:0 -18px${coverImg(s)}">
-      <div class="topctl">${inviteMode() ? (ui.user ? `<button class="icon-btn glass wide" data-act="go" data-href="${invHref('mine')}">${ic('cal', 'sm')} My bookings</button>` : '<span></span>') : `<button class="icon-btn glass" data-act="back">${ic('back')}</button>`}<button class="icon-btn glass" data-act="share" data-id="${s.id}">${ic('share')}</button></div>
+      <div class="topctl">${inviteMode() ? `<button class="icon-btn glass wide" data-act="go" data-href="#/k">${ic('back', 'sm')} My salons</button><span></span>` : `<button class="icon-btn glass" data-act="back">${ic('back')}</button><button class="icon-btn glass" data-act="share" data-id="${s.id}">${ic('share')}</button>`}</div>
       <span class="cover-mono" style="bottom:56px;left:24px;font-size:64px">${esc(initials(s.name))}</span><span class="cover-emoji">${typeEmoji(s.type)}</span>
     </div>
     <div class="detail-card" style="margin:-46px 0 0">
@@ -672,7 +680,7 @@ function confirmSheet() {
     <p class="hint" style="margin:-6px 0 14px">Booking as ${ui.user.phone ? '+91 ' + esc(ui.user.phone) : esc(ui.user.email || '')} · <button type="button" class="link" style="font-size:12px" data-act="switchAccount">Not you?</button></p>
     <button class="btn block" type="submit">${ic('check', 'sm')} ${req ? 'Send request' : 'Confirm'} · ${inr(cart.total)}</button>
   </form>`;
-  if (req) { startEmailAuth({ after: () => createBooking(ui.user?.name || eauth.name) }); return summary + `<div id="eauthBox">${eauthHTML()}</div>`; }
+  if (req) { startEmailAuth({ cta: 'Verify & send request', after: () => createBooking(ui.user?.name || eauth.name) }); return summary + `<div id="eauthBox">${eauthHTML()}</div>`; }
   startAuth({ cta: `Get OTP & book · ${inr(cart.total)}`, after: () => createBooking(auth.name) });
   return summary + `<div id="authBox">${authHTML()}</div>`;
 }
@@ -681,28 +689,28 @@ async function createBooking(name) {
   const s = salonById(st.book.salonId); const cart = cartTotals(s.id);
   try {
     const req = inviteMode();
-    const { booking } = await api('/bookings', { method: 'POST', body: { salonId: s.id, barberId: st.book.barberId, serviceIds: cart.ids, date: st.book.date, start: st.book.start, name, ...(req ? { inviteToken: inv.token } : {}) } });
+    const { booking } = await api('/bookings', { method: 'POST', body: { salonId: s.id, barberId: st.book.barberId, serviceIds: cart.ids, date: st.book.date, start: st.book.start, name, ...(req ? { request: true } : {}) } });
     db.mine.unshift(booking);
     st.cart[s.id] = []; st.book = { salonId: null, barberId: 'any', date: null, start: null };
     closeSheet(); go(req ? invHref('req/' + booking.id) : '#/c/success/' + booking.id);
-    (req ? loadInvite(inv.token) : loadPublic()).catch(() => {});
+    (req ? loadMySalons() : loadPublic()).catch(() => {});
   } catch (err) {
-    if (err.status === 409 && !/request|that day|upcoming/.test(err.message)) { closeSheet(); st.book.start = null; await (inviteMode() ? loadInvite(inv.token) : loadPublic()).catch(() => {}); render(); }
+    if (err.status === 409 && !/request|that day|upcoming/.test(err.message)) { closeSheet(); st.book.start = null; await (inviteMode() ? loadMySalons() : loadPublic()).catch(() => {}); render(); }
     throw err;
   }
 }
 
 /* ---------------- email sign-in (invite booking: no SMS) ---------------- */
 const CONTACT_KEY = 'kyoo.contact';
-const eauth = { step: 'email', email: '', name: '', phone: '', devCode: null, after: null };
+const eauth = { step: 'email', email: '', name: '', phone: '', devCode: null, after: null, cta: '' };
 function startEmailAuth(opts) {
   let saved = {}; try { saved = JSON.parse(localStorage.getItem(CONTACT_KEY)) || {}; } catch (e) { /* none */ }
-  Object.assign(eauth, { step: 'email', devCode: null, after: null, email: eauth.email || saved.email || '', name: eauth.name || saved.name || '', phone: eauth.phone || saved.phone || '' }, opts);
+  Object.assign(eauth, { step: 'email', devCode: null, after: null, cta: 'Verify & sign in', email: eauth.email || saved.email || '', name: eauth.name || saved.name || '', phone: eauth.phone || saved.phone || '' }, opts);
 }
 function eauthHTML() {
   if (eauth.step === 'email') return `<form data-form="emailStart">
     <div class="field"><label>Your email</label><input class="input" name="email" type="email" required maxlength="120" placeholder="you@example.com" value="${esc(eauth.email)}" autocomplete="email" inputmode="email"/>
-      <div class="hint">We'll email you a 6-digit code to sign in. No password, no SMS.</div></div>
+      <div class="hint">We'll email you a 6-digit code to sign in. New here? Your account is made automatically. No password, no SMS.</div></div>
     <button class="btn block mt8" type="submit">Email me a code</button>
     <p class="hint center mt12">By continuing you agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
   </form>`;
@@ -712,24 +720,53 @@ function eauthHTML() {
     ${eauth.devCode ? `<div class="banner" style="margin:12px 0 0">🧪 Test mode – your code is <b style="letter-spacing:2px">${eauth.devCode}</b></div>` : ''}
     <div class="field mt16"><label>Your name</label><input class="input" name="name" required maxlength="40" placeholder="e.g. Rahul Sharma" value="${esc(eauth.name)}" autocomplete="name"/></div>
     <div class="field"><label>Mobile number</label><div class="phone-wrap"><span>+91</span><input name="phone" required inputmode="numeric" maxlength="10" placeholder="10-digit mobile" value="${esc(eauth.phone)}" autocomplete="tel-national"/></div>
-      <div class="hint">Only so the salon can call or WhatsApp you about this booking. We don't send SMS.</div></div>
-    <button class="btn block mt8" type="submit">Verify & send request</button>
+      <div class="hint">Only so your salon can call or WhatsApp you about your bookings. We don't send SMS.</div></div>
+    <button class="btn block mt8" type="submit">${esc(eauth.cta || 'Verify & sign in')}</button>
     <button type="button" class="link" style="display:block;margin:12px auto 0" data-act="eauthResend">Send a new code</button>
   </form>`;
 }
 const rerenderEauth = () => { const b = $('#eauthBox'); if (b) { b.innerHTML = eauthHTML(); b.querySelector('[name=code]')?.focus(); } };
 
+/** Customer app sign-in: email first; stays signed in on this phone. */
+function viewCustomerSignIn() {
+  if (eauth.after || !document.querySelector('#eauthBox')) startEmailAuth({});
+  return `<div class="screen no-tab"><div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
+    <div class="k-hero"><div class="e">💇</div><h1>Book at your salon</h1><p>Sign in with your email. You stay signed in on this phone.</p></div>
+    ${my.pendingCode ? `<div class="banner">Salon code <b>${esc(my.pendingCode)}</b> – sign in and we'll add the salon for you.</div>` : ''}
+    <div class="card" id="eauthBox">${eauthHTML()}</div></div>`;
+}
+/** Customer home: my salons, my upcoming bookings, add a salon by code. */
+function viewMySalons() {
+  const u = ui.user;
+  const upcoming = db.mine.filter(b => (b.status === 'requested' && b.holdUntil > Date.now()) || (b.status === 'confirmed' && (!isPast(b) || isRunning(b))))
+    .sort((a, b) => (a.date + pad(a.start)).localeCompare(b.date + pad(b.start)));
+  const salons = my.salons.map(d => salonById(d.salon.id) || d.salon);
+  return `<div class="screen no-tab">
+    <div class="topbar"><div style="min-width:0"><small class="muted xs bold">Hi ${esc((u.name || 'there').split(' ')[0])} 👋</small><h1 style="font-size:22px;font-weight:800">My salons</h1></div>
+      <button class="icon-btn" data-act="go" data-href="#/k/mine" aria-label="My bookings and profile">${ic('user')}</button></div>
+    ${upcoming.length ? `<div class="section-head" style="margin-top:4px"><h2>Coming up</h2><span>${upcoming.length}</span></div>${upcoming.map(myBookingRow).join('')}` : ''}
+    ${salons.length ? `<div class="section-head"><h2>Your salons</h2><span>${salons.length}</span></div>${salons.map(s => `<article class="salon-card" data-act="go" data-href="#/k/salon/${s.id}">
+      <div class="cover${s.photo ? ' has-photo' : ''}" style="--h:${s.hue}${coverImg(s)}"><span class="tag l ${isOpenNow(s) ? '' : 'closed'}"><span class="dot"></span>${isOpenNow(s) ? `Open · till ${shortTime(toMin(s.close))}` : 'Closed now'}</span>
+        <span class="cover-mono">${esc(initials(s.name))}</span><span class="cover-emoji">${typeEmoji(s.type)}</span></div>
+      <div class="sc-body"><div class="row between"><h3 class="ellipsis">${esc(s.name)}</h3><button class="mini-btn" data-act="removeSalon" data-id="${s.id}" aria-label="Remove">${ic('x', 'sm')}</button></div>
+        <p class="muted small mt8 ellipsis">${esc(s.area)}, ${esc(s.city)}</p>
+        <div class="row between mt12"><span class="muted small">Tap to book</span><span class="btn sm">Book</span></div></div>
+    </article>`).join('')}` : `<div class="empty" style="padding-top:10px"><div class="e">💈</div><h3>No salons yet</h3><p>Ask your salon for their 6-digit Kyoo code and add it below.</p></div>`}
+    ${codeBoxHTML('', salons.length ? 'Add another salon' : 'Add your salon')}
+  </div>`;
+}
+function myBookingRow(b) {
+  const waiting = b.status === 'requested';
+  return `<div class="list-item tap" data-act="go" data-href="#/k/req/${b.id}"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div>
+    <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.salonName)} · ${timeLabel(b.start)}</h4><p class="ellipsis">${svcNames(b)} · ${esc(b.barberName)}</p></div>
+    <span class="status ${waiting ? 'requested' : 'confirmed'}">${waiting ? 'Waiting' : 'Confirmed'}</span></div>`;
+}
 function viewInviteLoading() { return `<div class="splash">${kyooMark()}<div class="spinner"></div></div>`; }
 function viewInviteGone(msg) {
   return `<div class="screen no-tab"><div class="pagebar"><button class="icon-btn" data-act="go" data-href="#/">${ic('back')}</button></div>
     <div class="empty" style="margin-top:4vh"><div class="e">🔎</div><h3>That code didn't work</h3>
     <p>${msg && msg !== 'gone' ? esc(msg) : 'Please check the code with your salon – they may have changed it.'}</p></div>
     ${codeBoxHTML()}</div>`;
-}
-function viewInviteNotOpen() {
-  const s = inv.data.salon;
-  return `<div class="screen no-tab"><div class="empty" style="margin-top:18vh"><div class="e">💈</div><h3>${esc(s.name)}</h3>
-    <p>This salon isn't open for bookings on Kyoo yet. Please call the salon, or try this link again in a few days.</p></div></div>`;
 }
 const LONG_HOLD = 60 * 60e3;          // longer than this: the salon is closed now – show the time, not a countdown
 const holdBy = b => { const t = istAt(b.holdUntil); return `${shortTime(t.min)}${t.date === todayKey() ? '' : t.date === addDays(todayKey(), 1) ? ' tomorrow' : ', ' + dateLabel(t.date)}`; };
@@ -767,27 +804,22 @@ function viewInviteRequest(id) {
     ${waiting ? alertsPrompt('Alert me on my phone when the salon answers') : b.status === 'confirmed' ? alertsPrompt('Alert me if my barber is running late') : ''}
     <div class="grid2 mt16">
       ${waiting || (b.status === 'confirmed' && !isPast(b)) ? `<button class="btn danger" data-act="cancelReq" data-id="${b.id}">${waiting ? 'Cancel request' : 'Cancel booking'}</button>`
-        : `<button class="btn" data-act="go" data-href="${invHref('book')}">${ic('cal', 'sm')} Book a time</button>`}
+        : `<button class="btn" data-act="go" data-href="#/k/salon/${b.salonId}">${ic('cal', 'sm')} Book a time</button>`}
       ${b.status === 'confirmed' ? `<a class="btn white" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}">${ic('nav', 'sm')} Directions</a>`
         : `<a class="btn white" href="tel:+91${esc(s.phone || '')}">${ic('phone', 'sm')} Call salon</a>`}
     </div>
-    <button class="link mt24" data-act="go" data-href="${invHref('mine')}">My bookings at ${esc(s.name)}</button>
+    <button class="link mt24" data-act="go" data-href="#/k">Back to my salons</button>
   </div></div>`;
 }
-/** The customer's bookings and requests at this salon, their details, sign out. */
+/** All my bookings and requests, my details, sign out. */
 function viewInviteMine() {
-  const s = salonById(inv.data.salon.id);
-  const u = ui.user;
-  if (!u) return `<div class="screen no-tab"><div class="pagebar"><button class="icon-btn" data-act="go" data-href="${invHref()}">${ic('back')}</button><h1>My bookings</h1></div>
-    <div class="empty"><div class="e">📧</div><h3>Sign in to see your bookings</h3><p>Book a time first – you'll sign in with your email on the way.</p><button class="btn mt16" data-act="go" data-href="${invHref('book')}">Book a time</button></div></div>`;
-  const list = db.mine.filter(b => b.salonId === s.id).sort((a, b) => (b.date + pad(b.start)).localeCompare(a.date + pad(a.start)));
+  const list = [...db.mine].sort((a, b) => (b.date + pad(b.start)).localeCompare(a.date + pad(a.start)));
   const st2 = b => (b.status === 'requested' && !(b.holdUntil > Date.now()) ? 'expired' : b.status === 'confirmed' && isPast(b) ? 'completed' : b.status);
   return `<div class="screen no-tab">
-    <div class="pagebar"><button class="icon-btn" data-act="go" data-href="${invHref()}">${ic('back')}</button><div class="grow" style="min-width:0"><h1 class="ellipsis">My bookings</h1><p class="muted small ellipsis">${esc(s.name)}</p></div></div>
-    ${list.length ? list.map(b => `<div class="list-item tap" data-act="go" data-href="${invHref('req/' + b.id)}"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div>
-      <div class="grow" style="min-width:0"><h4 class="ellipsis">${timeLabel(b.start)} · ${svcNames(b)}</h4><p>with ${esc(b.barberName)} · ${inr(b.total)}</p></div><span class="status ${st2(b)}">${statusLabel(st2(b))}</span></div>`).join('')
+    <div class="pagebar"><button class="icon-btn" data-act="go" data-href="#/k">${ic('back')}</button><div class="grow" style="min-width:0"><h1>My bookings</h1></div></div>
+    ${list.length ? list.map(b => `<div class="list-item tap" data-act="go" data-href="#/k/req/${b.id}"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div>
+      <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.salonName)} · ${timeLabel(b.start)}</h4><p class="ellipsis">${svcNames(b)} · ${esc(b.barberName)} · ${inr(b.total)}</p></div><span class="status ${st2(b)}">${statusLabel(st2(b))}</span></div>`).join('')
       : '<div class="empty"><div class="e">🗓️</div><h3>No bookings yet</h3></div>'}
-    <button class="btn block mt16" data-act="go" data-href="${invHref('book')}">${ic('cal', 'sm')} Book a time</button>
     <div class="card mt24"><h3 style="font-size:16px;margin-bottom:10px">Your details</h3>${detailsFormHTML()}</div>
     <div class="card" style="padding:4px 16px">${legalMenuItems()}<button class="menu-item red" data-act="inviteLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button></div>
   </div>`;
@@ -1611,6 +1643,7 @@ function render() {
     if (ui.mode === 'customer' && !cfg.customersOpen) { ui.mode = null; saveUI(); }
     if (ui.mode === 'customer') return go('#/c/explore');
     if (ui.mode === 'owner') return go('#/o/dashboard');
+    if (ui.mode === 'k' && cfg.inviteBooking) return go('#/k');
     html = viewLanding();
   } else if (side === 'c') {
     if (!cfg.customersOpen) { if (ui.mode === 'customer') { ui.mode = null; saveUI(); } return go('#/'); }   // Phase 1: shops only
@@ -1631,18 +1664,26 @@ function render() {
       if (!v) return go('#/o/dashboard');
       html = v();
     }
-  } else if (side === 's') {          // salon code (#/s/<code>): this salon only – no explore, no other salons
-    const sub = id, extra = path.split('/')[4];
-    const code = String(page || '').replace(/[\s-]/g, '');
-    if (code !== page) return go(location.hash.replace('#/s/' + page, '#/s/' + code));
+  } else if (side === 's' || side === 'k') {   // customer app (Phase 1.5): only the salons the customer added by code
     if (!cfg.inviteBooking) html = viewInviteGone();
-    else if (inv.token !== page || (!inv.data && !inv.error)) { if (!inv.loading) loadInvite(page).then(render); html = viewInviteLoading(); }
-    else if (inv.error) html = viewInviteGone(inv.error);
-    else if (inv.data.notOpen) html = viewInviteNotOpen();
-    else {
+    else if (side === 's') {                     // #/s/<code>: add that salon (after signing in)
+      my.pendingCode = String(page || '').replace(/[\s-]/g, '') || null;
+      ui.mode = 'k'; saveUI();
+      return go('#/k');
+    } else {
+      if (ui.mode !== 'k') { ui.mode = 'k'; saveUI(); }
       if (!ui.loc) { ui.loc = { ...CITIES[DEFAULT_CITY], label: DEFAULT_CITY, approx: true }; saveUI(); }
-      const sid = inv.data.salon.id;
-      html = sub === 'book' ? viewBook(sid) : sub === 'mine' ? viewInviteMine() : sub === 'req' ? viewInviteRequest(extra) : viewSalon(sid);
+      if (!ui.user || !token) html = viewCustomerSignIn();
+      else if (my.pendingCode) {
+        const code = my.pendingCode; my.pendingCode = null;
+        addSalonCode(code).then(s => { toast(`${s.name} added`); go('#/k/salon/' + s.id); }).catch(e => { toast(e.message); render(); });
+        html = viewInviteLoading();
+      } else if (!my.loaded) { loadMySalons().then(render).catch(e => toast(e.message)); html = viewInviteLoading(); }
+      else if (!page) html = viewMySalons();
+      else if (page === 'mine') html = viewInviteMine();
+      else if (page === 'req') html = viewInviteRequest(id);
+      else if ((page === 'salon' || page === 'book') && my.salons.some(d => d.salon.id === id)) html = page === 'book' ? viewBook(id) : viewSalon(id);
+      else return go('#/k');
     }
   } else if (side === 'admin') {
     if (!ui.user || !ui.isAdmin) return go('#/');
@@ -1658,7 +1699,7 @@ window.addEventListener('hashchange', () => { st.pendingSalonPhoto = undefined; 
 async function reload() { await refreshAll(); render(); }
 async function afterLogin(r) {
   setSession(r); auth.mode = null;
-  await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush()]);
+  await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush(), loadMySalons()]);
 }
 
 /* =========================================================
@@ -1690,7 +1731,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   closeSheet,
   setMode: el => {
     const m = el.dataset.mode || null; ui.mode = m; saveUI();
-    go(m === 'customer' ? '#/c/explore' : m === 'owner' ? '#/o/dashboard' : '#/');
+    go(m === 'customer' ? '#/c/explore' : m === 'owner' ? '#/o/dashboard' : m === 'k' ? '#/k' : '#/');
   },
   filter: el => { st.filter = el.dataset.f; if (st.filter === 'near' && (!ui.loc || ui.loc.approx)) toast('Showing within 5 km of ' + (ui.loc?.label || 'you')); render(); },
   openLocation: () => openSheet(locationSheet()),
@@ -1872,10 +1913,16 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
     const b = db.mine.find(x => x.id === el.dataset.id); if (!b) return;
     if (!confirm(b.status === 'requested' ? 'Cancel this request? The time is released.' : `Cancel your booking on ${dateLabel(b.date)}, ${timeLabel(b.start)}?`)) return;
     await api(`/bookings/${b.id}/cancel`, { method: 'POST' });
-    await Promise.all([loadMine(), loadInvite(inv.token)]); render(); toast(b.status === 'requested' ? 'Request cancelled' : 'Booking cancelled');
+    await Promise.all([loadMine(), loadMySalons()]); render(); toast(b.status === 'requested' ? 'Request cancelled' : 'Booking cancelled');
   },
   shopSignOut: async () => { await logout(); go('#/o/login'); render(); },
-  inviteLogout: async () => { if (!confirm('Sign out?')) return; await logout(); go(invHref()); toast('Signed out'); },
+  inviteLogout: async () => { if (!confirm('Sign out?')) return; await logout(); go('#/k'); render(); toast('Signed out'); },
+  removeSalon: async (el, e) => {
+    e?.stopPropagation();
+    const s = salonById(el.dataset.id); if (!s || !confirm(`Remove ${s.name} from your salons? You can add it again with its code.`)) return;
+    await api(`/my/salons/${s.id}`, { method: 'DELETE' });
+    my.salons = my.salons.filter(d => d.salon.id !== s.id); render();
+  },
   eauthEdit: () => { eauth.step = 'email'; rerenderEauth(); },
   eauthResend: async () => { const r = await api('/auth/email/start', { method: 'POST', body: { email: eauth.email } }); eauth.devCode = r.devCode || null; rerenderEauth(); toast('New code sent'); },
   calToggle: el => { const c = calState[el.dataset.k]; c.open = !c.open; if (c.open) c.month = c.value.slice(0, 7); rerenderCal(el.dataset.k); },
@@ -2070,10 +2117,11 @@ const F = {
     auth.step = 'phone'; auth.devCode = null;
     if (after) await after(); else { closeSheet(); render(); }
   },
-  salonCode: (f, fd) => {
+  salonCode: async (f, fd) => {
     const code = String(fd.get('code') || '').replace(/[\s-]/g, '');
     if (!/^\d{6}$/.test(code)) return toast('The salon code has 6 digits, e.g. 482913');
-    inv.token = null; go('#/s/' + code);
+    if (!ui.user || !token) { my.pendingCode = code; ui.mode = 'k'; saveUI(); return go('#/k'); }
+    return addSalonCode(code).then(s => { f.reset(); toast(`${s.name} added`); go('#/k/salon/' + s.id); });
   },
   emailStart: async (f, fd) => {
     eauth.email = String(fd.get('email') || '').trim();
@@ -2091,7 +2139,7 @@ const F = {
     const after = eauth.after;
     await afterLogin(r);
     eauth.step = 'email'; eauth.devCode = null;
-    if (after) await after(); else { closeSheet(); render(); }
+    if (after) await after(); else { closeSheet(); render(); toast(`Welcome, ${eauth.name.split(' ')[0]}`); }
   },
   rejectReq: async (f, fd) => {
     const id = f.dataset.id;
@@ -2225,8 +2273,8 @@ setInterval(async () => {
     const busyUI = $('#sheetRoot').innerHTML || document.activeElement?.tagName === 'INPUT';
     const live = /^#\/(c\/(explore|bookings|book\/)|o\/(dashboard|sales))/.test(location.hash);
     if (live && !busyUI) { await refreshAll(true); if (!$('#sheetRoot').innerHTML) render(); }
-    else if (inviteMode() && inv.token && !busyUI) {     // waiting for the salon's answer, or fresh free times
-      await Promise.all([loadMine(), loadInvite(inv.token), loadNotifications(true)]); if (!$('#sheetRoot').innerHTML) render();
+    else if (inviteMode() && token && !busyUI) {     // waiting for the salon's answer, or fresh free times
+      await Promise.all([loadMine(), loadMySalons(), loadNotifications(true)]); if (!$('#sheetRoot').innerHTML) render();
     }
     else if (token) await loadNotifications(true);
   } catch (e) { /* offline – try again later */ }
@@ -2240,7 +2288,7 @@ async function boot() {
     if (token) {
       try { setSession(await api('/me')); } catch (e) { if (e.status !== 401) throw e; }
     } else clearUser();
-    await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush()]);
+    await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush(), loadMySalons().catch(() => {})]);
     render();
   } catch (e) {
     $('#app').innerHTML = `<div class="screen"><div class="empty"><div class="e">📡</div><h3>Can't reach Kyoo</h3><p>${esc(e.message)}</p><button class="btn mt16" onclick="boot()">Try again</button></div></div>`;
