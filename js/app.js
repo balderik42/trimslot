@@ -1071,12 +1071,23 @@ function walkinHTML() {
     </div>
     <div class="field"><label>Services</label><div class="check-chips">${svcs.map(v => `<button type="button" class="chip ${wk.serviceIds.includes(v.id) ? 'on' : ''}" data-act="wkSvc" data-id="${v.id}">${esc(v.name)} · ${inr(v.price)}</button>`).join('')}</div></div>
     ${isOwner() ? `<div class="field"><label>Barber</label>${eligible.length ? `<select name="barberId" data-change="wkBarber">${eligible.map(b => `<option value="${b.id}" ${b.id === wk.barberId ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select>` : `<p class="hint">${wk.serviceIds.length ? 'No barber does all of these services.' : 'Pick services first.'}</p>`}</div>` : ''}
-    <div class="grid2">
-      <div class="field"><label>Date</label><select name="date" data-change="wkDate">${dates.map(k => `<option value="${k}" ${k === wk.date ? 'selected' : ''}>${dateLabel(k)}</option>`).join('')}</select></div>
-      <div class="field"><label>Time</label>${times.length ? `<select name="start" data-change="wkStart">${times.map(t => `<option value="${t.v}" ${t.v === wk.start ? 'selected' : ''}>${t.l}</option>`).join('')}</select>` : `<p class="hint" style="margin-top:14px">${duration ? 'No free time' : '—'}</p>`}</div>
-    </div>
+    <div class="field"><label>Date</label><select name="date" data-change="wkDate">${dates.map(k => `<option value="${k}" ${k === wk.date ? 'selected' : ''}>${dateLabel(k)}</option>`).join('')}</select></div>
+    <div class="field"><label>Time</label>${walkinTimesHTML(times, duration)}</div>
     <button class="btn block mt8" type="submit" ${chosen.length && wk.barberId && wk.start ? '' : 'disabled'}>${ic('plus', 'sm')} Add walk-in${chosen.length ? ` · ${inr(total)} · ${durLabel(duration)}` : ''}</button>
   </form>`;
+}
+/** Walk-in time: a "Now" button, then free times as buttons grouped Morning / Afternoon / Evening (like customer booking). */
+function walkinTimesHTML(times, duration) {
+  if (!times.length) return `<p class="hint">${duration ? 'No free time on this day. Try another date.' : 'Pick services first.'}</p>`;
+  const btn = (t, label, cls = '') => `<button type="button" class="slot ${cls} ${t.v === wk.start ? 'on' : ''}" data-act="wkSlot" data-v="${t.v}">${label}</button>`;
+  const now = times.find(t => t.v === 'now');
+  const rest = times.filter(t => t.v !== 'now');
+  const groups = [['Morning', 'sun', 0, 720], ['Afternoon', 'sun', 720, 1020], ['Evening', 'moon', 1020, 1440]];
+  return `<div class="wk-times">${now ? `<div class="slots">${btn(now, `${ic('zap', 'xs')} ${now.l}`, 'now')}</div>` : ''}
+    ${groups.map(([l, i, a, z]) => {
+      const g = rest.filter(t => +t.v >= a && +t.v < z); if (!g.length) return '';
+      return `<div class="slot-group"><h4>${ic(i, 'xs')} ${l}</h4><div class="slots">${g.map(t => btn(t, shortTime(+t.v))).join('')}</div></div>`;
+    }).join('')}</div>`;
 }
 const rerenderWalkin = () => { const b = $('#walkinBox'); if (b) b.innerHTML = walkinHTML(); };
 
@@ -1491,6 +1502,10 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
     window.open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q || 'salon'), '_blank', 'noopener');
   },
   removeSalonPhoto: () => { st.pendingSalonPhoto = null; $('#salonPhotoBox').innerHTML = salonPhotoPicker(isOwner() ? staffSalon() : null); },
+  wkSlot: el => {
+    wk.start = el.dataset.v;
+    document.querySelectorAll('#walkinBox [data-act=wkSlot]').forEach(b => b.classList.toggle('on', b === el));
+  },
   toggleAccepting: async () => {
     const s = staffSalon();
     await api('/owner/salon/accepting', { method: 'POST', body: { accepting: s.accepting === false } });
@@ -1595,7 +1610,6 @@ const C = {
   },
   wkBarber: el => { wk.barberId = el.value; wk.start = null; rerenderWalkin(); },
   wkDate: el => { wk.date = el.value; wk.start = null; rerenderWalkin(); },
-  wkStart: el => { wk.start = el.value; },
 };
 
 /* =========================================================
