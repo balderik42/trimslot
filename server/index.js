@@ -215,7 +215,8 @@ function busyWindow(b, gap, n = U.istNow()) {
 /** Busy windows of a salon's barbers on a date: [{ barberId, start, end }]. */
 function busyWindows(salonId, date, n = U.istNow(), gap = getSalon(salonId)?.gap_min || 0) {
   return db.prepare('SELECT barber_id, date, start, duration, status, started_at, finished_at, delay_min FROM bookings WHERE salon_id = ? AND date = ?').all(salonId, date)
-    .map(b => { const w = busyWindow(b, gap, n); return w && { barberId: b.barber_id, ...w }; }).filter(Boolean);
+    .map(b => { const w = busyWindow(b, gap, n); return w && { barberId: b.barber_id, ...w }; }).filter(Boolean)
+    .concat(db.prepare('SELECT barber_id, start, end FROM time_off WHERE salon_id = ? AND date = ?').all(salonId, date).map(t => ({ barberId: t.barber_id, start: t.start, end: t.end, off: true })));
 }
 /** Does a new booking [start, start + duration) plus the break clash with a busy window? */
 const clashesWith = (start, duration, gap) => w => start < w.end && w.start < start + duration + gap;
@@ -635,7 +636,9 @@ route('GET', '/api/bootstrap', () => {
     // real busy windows (follow delays and early finishes, include each salon's break)
     busy: (() => { const gaps = Object.fromEntries(db.prepare('SELECT id, gap_min FROM salons').all().map(s => [s.id, s.gap_min || 0]));
       return db.prepare(`SELECT salon_id, barber_id, date, start, duration, status, started_at, finished_at, delay_min FROM bookings WHERE status NOT IN ('cancelled', 'noshow') AND date >= ? AND date <= ?`)
-        .all(n.date, U.addDays(n.date, U.BOOK_DAYS)).map(b => { const w = busyWindow(b, gaps[b.salon_id] || 0, n); return w && { salonId: b.salon_id, barberId: b.barber_id, date: b.date, start: w.start, end: w.end }; }).filter(Boolean); })(),
+        .all(n.date, U.addDays(n.date, U.BOOK_DAYS)).map(b => { const w = busyWindow(b, gaps[b.salon_id] || 0, n); return w && { salonId: b.salon_id, barberId: b.barber_id, date: b.date, start: w.start, end: w.end }; }).filter(Boolean)
+        .concat(db.prepare('SELECT salon_id, barber_id, date, start, end FROM time_off WHERE date >= ? AND date <= ?').all(n.date, U.addDays(n.date, U.BOOK_DAYS))
+          .map(t => ({ salonId: t.salon_id, barberId: t.barber_id, date: t.date, start: t.start, end: t.end }))); })(),
   };
 });
 
@@ -747,6 +750,7 @@ route('GET', '/api/staff/team', { staff: true }, ctx => {
   const svcMap = barberServiceMap();
   return {
     timing: ctx.barberId ? undefined : serviceTiming(ctx.salon.id),
+    timeOff: timeOffList(ctx),
     salon: salonOut(ctx.salon),
     services: db.prepare('SELECT * FROM services WHERE salon_id = ? AND deleted = 0 ORDER BY rowid').all(ctx.salon.id).map(serviceOut),
     barbers: db.prepare(`SELECT ${BARBER_COLS} FROM barbers WHERE salon_id = ? AND deleted = 0`).all(ctx.salon.id).map(r => barberOut(r, svcMap, !ctx.barberId)),
@@ -804,6 +808,71 @@ function remindFinish(b, nth) {
   }
   db.prepare('UPDATE bookings SET finish_reminded = ? WHERE id = ?').run(nth, b.id);
 }
+
+/* ---------------- barber time off ----------------
+   kinds: leave (whole day, can span days) · block (from–to) · early (leaving early: from → close) · late (coming late: open → until)
+          · shift (works only from–to: everything else that day is blocked). Stored as the blocked stretches. */
+const TIME_OFF_DAYS = 60;
+const TIME_OFF_KINDS = ['leave', 'block', 'early', 'late', 'shift'];
+function timeOffList(ctx) {
+  const rows = db.prepare(`SELECT * FROM time_off WHERE salon_id = ? AND date >= ? ${ctx.barberId ? 'AND barber_id = ?' : ''} ORDER BY date, start`)
+    .all(...[ctx.salon.id, U.istNow().date, ctx.barberId].filter(Boolean));
+  const groups = new Map();
+  for (const r of rows) {
+    const g = groups.get(r.grp) || { id: r.grp, barberId: r.barber_id, kind: r.kind, note: r.note, dates: [], parts: [] };
+    if (!g.dates.includes(r.date)) g.dates.push(r.date);
+    g.parts.push({ date: r.date, start: r.start, end: r.end });
+    groups.set(r.grp, g);
+  }
+  return [...groups.values()];
+}
+const hhmm = (v, field) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || '')); const t = m ? +m[1] * 60 + +m[2] : NaN; if (!(t >= 0 && t <= 1440)) throw new HttpError(400, `Please pick ${field}`); return t; };
+route('POST', '/api/staff/time-off', { staff: true }, ctx => {
+  const b = ctx.body, n = U.istNow();
+  const barberId = ctx.barberId || String(b.barberId || '');
+  const barber = db.prepare('SELECT id, name FROM barbers WHERE id = ? AND salon_id = ? AND deleted = 0').get(barberId, ctx.salon.id);
+  if (!barber) throw new HttpError(404, 'Barber not found');
+  const kind = String(b.kind || '');
+  if (!TIME_OFF_KINDS.includes(kind)) throw new HttpError(400, 'Pick what kind of time off');
+  if (!U.isValidDate(b.date) || b.date < n.date || b.date > U.addDays(n.date, TIME_OFF_DAYS)) throw new HttpError(400, `Pick a date in the next ${TIME_OFF_DAYS} days`);
+  let dates = [b.date];
+  if (kind === 'leave' && b.toDate && b.toDate !== b.date) {
+    if (!U.isValidDate(b.toDate) || b.toDate < b.date || b.toDate > U.addDays(b.date, 30)) throw new HttpError(400, 'Leave can be up to 31 days at a time');
+    dates = []; for (let d = b.date; d <= b.toDate; d = U.addDays(d, 1)) dates.push(d);
+  }
+  const open = U.toMin(ctx.salon.open), close = U.toMin(ctx.salon.close);
+  let parts;
+  if (kind === 'leave') parts = [[0, 1440]];
+  else if (kind === 'early') parts = [[hhmm(b.from, 'the time you leave'), 1440]];
+  else if (kind === 'late') parts = [[0, hhmm(b.to, 'the time you start')]];
+  else {
+    const from = hhmm(b.from, 'a start time'), to = hhmm(b.to, 'an end time');
+    if (to <= from) throw new HttpError(400, 'End time must be after the start time');
+    parts = kind === 'block' ? [[from, to]] : [[0, from], [to, 1440]];
+  }
+  if (kind === 'early' && parts[0][0] <= open) throw new HttpError(400, 'That is before the salon opens. Use "Leave" for the whole day.');
+  if (kind === 'late' && parts[0][1] >= close) throw new HttpError(400, 'That is after the salon closes. Use "Leave" for the whole day.');
+  parts = parts.filter(([s, e]) => e > s);
+  if (dates.length === 1 && dates[0] === n.date && parts.every(([, e]) => e <= n.min)) throw new HttpError(400, 'That time has already passed');
+  // bookings already in that time: warn first, the owner / barber decides (force) and tells the customers
+  const clashes = [];
+  for (const d of dates) for (const [s, e] of parts) {
+    for (const k of db.prepare(`SELECT id, date, start, duration, customer_name FROM bookings WHERE barber_id = ? AND date = ? AND status = 'confirmed' AND started_at IS NULL AND start < ? AND start + duration > ?`).all(barber.id, d, e, s))
+      if (!clashes.some(x => x.id === k.id)) clashes.push(k);
+  }
+  if (clashes.length && !b.force) {
+    return { ok: false, clashes: clashes.map(k => ({ id: k.id, date: k.date, start: k.start, customerName: k.customer_name })) };
+  }
+  const grp = U.newId('t');
+  const note = str(b.note, { field: 'note', max: 60, required: false });
+  tx(() => { for (const d of dates) for (const [s, e] of parts) db.prepare('INSERT INTO time_off (id, grp, salon_id, barber_id, date, start, end, kind, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(U.newId('o'), grp, ctx.salon.id, barber.id, d, s, e, kind, note, ctx.user.id, Date.now()); });
+  return { ok: true, timeOff: timeOffList(ctx), kept: clashes.length };
+});
+route('DELETE', '/api/staff/time-off/:id', { staff: true }, ctx => {
+  const r = db.prepare(`DELETE FROM time_off WHERE grp = ? AND salon_id = ? ${ctx.barberId ? 'AND barber_id = ?' : ''}`).run(...[ctx.params.id, ctx.salon.id, ctx.barberId].filter(Boolean));
+  if (!r.changes) throw new HttpError(404, 'Not found');
+  return { timeOff: timeOffList(ctx) };
+});
 
 function staffBooking(ctx) {
   const b = getBooking(ctx.params.id);
@@ -884,7 +953,8 @@ route('POST', '/api/staff/bookings', { staff: true }, ctx => {
     // "Now" may start right after the last customer really finished: the break isn't forced on someone already in the chair
     const gap = body.startNow ? 0 : salon.gap_min || 0;
     const busy = busyWindows(salon.id, date, now, gap).filter(w => w.barberId === barber.id);
-    if (busy.some(clashesWith(start, duration, gap))) throw new HttpError(409, `${barber.name} already has a booking at ${U.timeLabel(start)}. Pick another time.`);
+    const hit = busy.find(clashesWith(start, duration, gap));
+    if (hit) throw new HttpError(409, hit.off ? `${barber.name} has time off then. Pick another time or barber.` : `${barber.name} already has a booking at ${U.timeLabel(start)}. Pick another time.`);
     const user = phone ? db.prepare('SELECT id FROM users WHERE phone = ?').get(phone) : null;
     const id = U.newId('k');
     db.prepare(`INSERT INTO bookings (id, code, salon_id, barber_id, barber_name, user_id, customer_name, customer_phone, services, duration, total, date, start, status, source, created_by, created_at)

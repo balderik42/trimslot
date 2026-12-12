@@ -88,6 +88,11 @@ db.exec(`CREATE TABLE IF NOT EXISTS devices (
   fails INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, used_at INTEGER)`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_devices_user ON devices(user_id)');
 /* salon photo: the image sits in its own table so salon lists never load it; photo_v changes the URL when it's replaced */
+/* barber time off: each row is one stretch the barber can't be booked; one request (leave for 3 days, a part shift) shares a grp */
+db.exec(`CREATE TABLE IF NOT EXISTS time_off (
+  id TEXT PRIMARY KEY, grp TEXT NOT NULL, salon_id TEXT NOT NULL, barber_id TEXT NOT NULL, date TEXT NOT NULL,
+  start INTEGER NOT NULL, end INTEGER NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_by TEXT, created_at INTEGER NOT NULL)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_time_off ON time_off(salon_id, date)');
 addColumn('bookings', 'finish_reminded', 'INTEGER NOT NULL DEFAULT 0');  // "did you finish?" reminders sent so far (0, 1 at the end time, 2 ten min later)
 addColumn('bookings', 'auto_closed', 'TEXT');   // how a visit was closed without real Start/Finish taps: cutoff | next | nostart (left out of real times)
 addColumn('salons', 'gap_min', 'INTEGER NOT NULL DEFAULT 0');   // break the owner wants between bookings (0, 5 or 10 min)
