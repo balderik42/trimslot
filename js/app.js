@@ -19,6 +19,7 @@ const dateKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
 const parseKey = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
 // All times are India time (IST), matching the server, whatever the device's timezone.
 const IST_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const istAt = ms => { const p = IST_FMT.formatToParts(new Date(ms)); const g = t => p.find(x => x.type === t).value; return { date: `${g('year')}-${g('month')}-${g('day')}`, min: (+g('hour') % 24) * 60 + +g('minute') }; };
 const istNow = () => { const p = IST_FMT.formatToParts(new Date()); const g = t => p.find(x => x.type === t).value; return { date: `${g('year')}-${g('month')}-${g('day')}`, min: (+g('hour') % 24) * 60 + +g('minute') }; };
 const todayKey = () => istNow().date;
 const addDays = (k, n) => { const d = parseKey(k); d.setDate(d.getDate() + n); return dateKey(d); };
@@ -205,7 +206,7 @@ async function loadMine() { db.mine = token ? (await api('/my/bookings')).bookin
 async function loadStaff() {
   if (!token || !ui.role) { db.staffBookings = []; db.team = []; return; }
   const [b, t] = await Promise.all([api('/staff/bookings'), api('/staff/team')]);
-  db.staffBookings = b.bookings; db.team = t.barbers;
+  db.staffBookings = b.bookings; db.team = t.barbers; db.timing = t.timing || [];
   // a salon waiting for approval isn't in the public list – keep the owner's / barber's own copy in the cache
   const upsert = (list, items) => items.forEach(x => { const i = list.findIndex(y => y.id === x.id); if (i >= 0) list[i] = x; else list.push(x); });
   if (t.salon) upsert(db.salons, [t.salon]);
@@ -280,12 +281,14 @@ function getSlots(salon, date, duration, barberId, serviceIds = []) {
   if (salon.closedDays.includes(parseKey(date).getDay())) return { closed: true, slots: [] };
   const open = toMin(salon.open), close = toMin(salon.close);
   const barbers = eligibleBarbers(salon.id, serviceIds).filter(b => barberId === 'any' || b.id === barberId);
-  const busy = db.busy.filter(b => b.salonId === salon.id && b.date === date);
+  const busy = db.busy.filter(b => b.salonId === salon.id && b.date === date);   // real busy windows from the server
+  const gap = salon.gap || 0;
   const cutoff = date === todayKey() ? nowMin() + 10 : -1;
   const slots = [];
-  for (let t = open; t + duration <= close; t += SLOT_STEP) {
+  const step = gap ? 15 : SLOT_STEP;   // with a break, start times every 15 min so the break doesn't cost a whole half hour
+  for (let t = open; t + duration <= close; t += step) {
     if (t < cutoff) continue;
-    const free = barbers.filter(br => !busy.some(b => b.barberId === br.id && t < b.start + b.duration && b.start < t + duration));
+    const free = barbers.filter(br => !busy.some(b => b.barberId === br.id && t < b.end && b.start < t + duration + gap));
     slots.push({ t, free });
   }
   return { closed: false, slots };
@@ -943,6 +946,9 @@ function salonForm(s) {
       <div class="or-line"><span>or</span></div>
       <div class="map-paste"><input class="input" name="mapLink" inputmode="url" autocomplete="off" placeholder="Paste Google Maps link"/><button type="button" class="btn sm" data-act="mapLinkUse">Use</button></div>
       <div class="hint">Not at the salon? In Google Maps, find your salon (or press and hold on it to drop a pin), tap <b>Share → Copy link</b>, and paste it here. You can also type coordinates like 11.1465, 75.9620. <a href="#" data-act="openMapsSearch">Open Google Maps ↗</a></div></div>
+    <div class="field"><label>Break between bookings</label>
+      <select name="gap">${[[0, 'No break'], [5, '5 minutes'], [10, '10 minutes']].map(([m, l]) => `<option value="${m}" ${(v.gap || 0) === m ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <div class="hint">Time kept free after each customer for cleaning up, so a small overrun doesn't make the next one wait. A booking is only offered where the whole service, plus this break, fits.</div></div>
     <div class="field"><label>Salon phone</label><div class="phone-wrap"><span>+91</span><input name="phone" required inputmode="numeric" maxlength="10" value="${esc(v.phone || ui.user?.phone || '')}"/></div></div>
     <div class="grid2">
       <div class="field"><label>Opening time</label><input class="input" type="time" name="open" required value="${v.open}"/></div>
@@ -1040,17 +1046,28 @@ function staffBookingRow(b) {
 
 /* ---- walk-in / phone booking ---- */
 const wk = { name: '', phone: '', serviceIds: [], barberId: null, date: null, start: null };
+/** Same rule as the server: the time a booking really keeps its barber busy today (Start / Finish taps, delays) plus the break. */
+function busyWindowOf(b, gap) {
+  if (b.status === 'cancelled' || b.status === 'noshow') return null;
+  const today = b.date === todayKey(), n = nowMin();
+  if (today && b.status === 'completed' && b.startedAt && b.finishedAt) { const s = istAt(b.startedAt).min; return { start: s, end: Math.max(s, istAt(b.finishedAt).min) + gap }; }
+  if (today && b.status === 'confirmed' && b.startedAt) { const s = istAt(b.startedAt).min; return { start: s, end: Math.max(s + b.duration, n + 5) + gap }; }
+  const s = b.start + (today && b.status === 'confirmed' ? b.delayMin || 0 : 0);
+  return { start: s, end: s + b.duration + gap };
+}
 function walkinTimes(s, barberId, date, duration) {
   if (!barberId || !duration) return [];
-  const isToday = date === todayKey();
-  const busy = db.staffBookings.filter(b => b.barberId === barberId && b.date === date && b.status !== 'cancelled' && b.status !== 'noshow' && !(b.status === 'completed' && b.finishedAt));
-  const runningNow = busy.some(isRunning);
-  const free = t => !busy.some(b => !isRunning(b) && t < b.start + b.duration && b.start < t + duration) && !(runningNow && isToday && t < nowMin() + 5);
+  const isToday = date === todayKey(), gap = s.gap || 0;
+  const mine = db.staffBookings.filter(b => b.barberId === barberId && b.date === date);
+  const windows = g => mine.map(b => busyWindowOf(b, g)).filter(Boolean);
+  const withGap = windows(gap), noGap = windows(0);
+  const freeAt = (t, g, ws) => !ws.some(w => t < w.end && w.start < t + duration + g);
   const out = [];
   const nowRounded = Math.ceil(nowMin() / 5) * 5;
-  if (isToday && free(nowRounded) && !runningNow) out.push({ v: 'now', l: `Now (${timeLabel(nowRounded)})` });
+  // "Now": right after the last customer really finished (no break forced on someone already waiting)
+  if (isToday && freeAt(nowRounded, 0, noGap)) out.push({ v: 'now', l: `Now (${timeLabel(nowRounded)})` });
   let t = isToday ? Math.max(toMin(s.open), Math.ceil(nowMin() / 15) * 15) : toMin(s.open);
-  for (; t + duration <= toMin(s.close) + 30; t += 15) if (free(t) && !(out[0]?.v === 'now' && t === nowRounded)) out.push({ v: String(t), l: timeLabel(t) });
+  for (; t + duration <= toMin(s.close) + 30; t += 15) if (freeAt(t, gap, withGap) && !(out[0]?.v === 'now' && t === nowRounded)) out.push({ v: String(t), l: timeLabel(t) });
   return out;
 }
 function walkinHTML() {
@@ -1152,6 +1169,13 @@ function viewSales() {
 }
 
 /* ---- owner: team, services, details ---- */
+/** "Really takes about N min" under a service, from the barbers' Start / Finish taps, with a one-tap fix. */
+function timingHint(v) {
+  const t = (db.timing || []).find(x => x.serviceId === v.id); if (!t) return '';
+  const r = Math.max(5, Math.round(t.median / 5) * 5);
+  const by = t.byBarber.map(x => { const b = db.team.find(y => y.id === x.barberId); return b ? `${esc(b.name.split(' ')[0])} ${x.median}` : ''; }).filter(Boolean).join(' · ');
+  return `<p class="timing${r !== v.duration ? ' off' : ''}">⏱ Really takes about ${t.median} min (${t.n} done)${by ? ` · ${by} min` : ''}</p>${r !== v.duration ? `<button class="link timing-fix" data-act="useRealTime" data-id="${v.id}" data-min="${r}">Set to ${r} min</button>` : ''}`;
+}
 function viewOwnerManage() {
   const s = staffSalon();
   const tab = st.oTab;
@@ -1163,7 +1187,8 @@ function viewOwnerManage() {
       : `<div class="empty"><div class="e">💇‍♂️</div><h3>No barbers yet</h3><p>Add your team so customers can pick their favourite.</p><button class="btn mt16" data-act="barberForm">${ic('plus', 'sm')} Add barber</button></div>`;
   } else if (tab === 'services') {
     const cats = [...new Set(svcAll.map(v => v.category))];
-    body = svcAll.length ? cats.map(c => `<div class="svc-group"><h3>${esc(c)}</h3>${svcAll.filter(v => v.category === c).map(v => { const by = db.team.filter(b => b.serviceIds.includes(v.id)); return `<div class="list-item"><div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(v.name)}</h4><p>${durLabel(v.duration)} · ${by.length ? `by ${by.map(b => esc(b.name.split(' ')[0])).join(', ')}` : '<span style="color:var(--danger)">No barber assigned</span>'}</p></div><b>${inr(v.price)}</b><button class="mini-btn" data-act="serviceForm" data-id="${v.id}">${ic('edit', 'sm')}</button></div>`; }).join('')}</div>`).join('')
+    body = svcAll.length ? cats.map(c => `<div class="svc-group"><h3>${esc(c)}</h3>${svcAll.filter(v => v.category === c).map(v => { const by = db.team.filter(b => b.serviceIds.includes(v.id)); return `<div class="list-item"><div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(v.name)}</h4><p>${durLabel(v.duration)} · ${by.length ? `by ${by.map(b => esc(b.name.split(' ')[0])).join(', ')}` : '<span style="color:var(--danger)">No barber assigned</span>'}</p>${timingHint(v)}</div><b>${inr(v.price)}</b><button class="mini-btn" data-act="serviceForm" data-id="${v.id}">${ic('edit', 'sm')}</button></div>`; }).join('')}</div>`).join('')
+ + `<p class="hint mt16">⏱ Ask your barbers to tap <b>Start</b> and <b>Finish</b> for every customer. After 5 finished jobs of a service, you'll see here how long it really takes, and customers get times that match.</p>`
       : `<div class="empty"><div class="e">🧴</div><h3>No services yet</h3><p>Add services with price and duration.</p><button class="btn mt16" data-act="serviceForm">${ic('plus', 'sm')} Add service</button></div>`;
   } else {
     body = `<div class="card">${salonForm(s)}</div>`;
@@ -1491,6 +1516,11 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
     window.open('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q || 'salon'), '_blank', 'noopener');
   },
   removeSalonPhoto: () => { st.pendingSalonPhoto = null; $('#salonPhotoBox').innerHTML = salonPhotoPicker(isOwner() ? staffSalon() : null); },
+  useRealTime: async el => {
+    const v = svcById(el.dataset.id); const m = Number(el.dataset.min); if (!v || !m) return;
+    await api(`/owner/services/${v.id}`, { method: 'PUT', body: { name: v.name, category: v.category, price: v.price, duration: m } });
+    await reload(); toast(`${v.name} set to ${m} min. New bookings use this time.`);
+  },
   toggleAccepting: async () => {
     const s = staffSalon();
     await api('/owner/salon/accepting', { method: 'POST', body: { accepting: s.accepting === false } });
@@ -1688,7 +1718,7 @@ const F = {
     const body = {
       name: fd.get('name'), type: fd.get('type'), city: fd.get('city'), area: fd.get('area'), address: fd.get('address'),
       lat: fd.get('lat'), lng: fd.get('lng'), phone: cleanPhone(fd.get('phone')), open: fd.get('open'), close: fd.get('close'),
-      closedDays: fd.getAll('closed').map(Number), about: fd.get('about'),
+      closedDays: fd.getAll('closed').map(Number), about: fd.get('about'), gap: Number(fd.get('gap') || 0),
     };
     const savePhoto = async () => {
       if (st.pendingSalonPhoto === undefined) return;

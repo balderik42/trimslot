@@ -61,7 +61,7 @@ seedDemoIfEmpty();
 const salonOut = r => r && ({
   id: r.id, ownerId: r.owner_id, name: r.name, type: r.type, city: r.city, area: r.area, address: r.address,
   lat: r.lat, lng: r.lng, phone: r.phone, open: r.open, close: r.close, closedDays: JSON.parse(r.closed_days),
-  hue: r.hue, photo: r.photo_v ? `/api/salon-photos/${r.id}?v=${r.photo_v}` : null, about: r.about, accepting: !!r.accepting, approved: !!r.approved, createdAt: r.created_at,
+  hue: r.hue, gap: r.gap_min || 0, photo: r.photo_v ? `/api/salon-photos/${r.id}?v=${r.photo_v}` : null, about: r.about, accepting: !!r.accepting, approved: !!r.approved, createdAt: r.created_at,
 });
 const BARBER_COLS = 'id, salon_id, name, specialty, exp, active, phone, photo_v, (password_hash IS NOT NULL) AS has_pin';
 const barberServiceMap = () => {
@@ -183,6 +183,36 @@ function recomputeDelays(salonId, barberId, date) {
   }
 }
 
+/**
+ * The time a booking really keeps its barber busy (minutes of the day, end not included), or null if it doesn't.
+ * Today it follows what is actually happening, from the barber's Start / Finish taps:
+ *  - finished: only the time really used (finished early → the rest is free again)
+ *  - running: from the real start until its planned end, or ~5 min from now if it's already over time
+ *  - waiting: pushed back by the current delay
+ * Every window is followed by the salon's break between bookings (gap).
+ */
+function busyWindow(b, gap, n = U.istNow()) {
+  if (b.status === 'cancelled' || b.status === 'noshow') return null;
+  const today = b.date === n.date;
+  if (today && b.status === 'completed' && b.started_at && b.finished_at) {
+    const s = U.istAt(b.started_at).min, e = Math.max(s, U.istAt(b.finished_at).min);
+    return { start: s, end: e + gap };
+  }
+  if (today && b.status === 'confirmed' && b.started_at) {
+    const s = U.istAt(b.started_at).min;
+    return { start: s, end: Math.max(s + b.duration, n.min + 5) + gap };
+  }
+  const s = b.start + (today && b.status === 'confirmed' ? b.delay_min || 0 : 0);
+  return { start: s, end: s + b.duration + gap };
+}
+/** Busy windows of a salon's barbers on a date: [{ barberId, start, end }]. */
+function busyWindows(salonId, date, n = U.istNow(), gap = getSalon(salonId)?.gap_min || 0) {
+  return db.prepare('SELECT barber_id, date, start, duration, status, started_at, finished_at, delay_min FROM bookings WHERE salon_id = ? AND date = ?').all(salonId, date)
+    .map(b => { const w = busyWindow(b, gap, n); return w && { barberId: b.barber_id, ...w }; }).filter(Boolean);
+}
+/** Does a new booking [start, start + duration) plus the break clash with a busy window? */
+const clashesWith = (start, duration, gap) => w => start < w.end && w.start < start + duration + gap;
+
 /* ---------------- validation ---------------- */
 function str(v, { field, max = 100, min = 0, required = true } = {}) {
   const s = typeof v === 'string' ? v.trim() : v == null ? '' : String(v).trim();
@@ -218,6 +248,7 @@ function salonInput(b) {
     area: str(b.area, { field: 'area', max: 40 }), address: str(b.address, { field: 'address', max: 120 }),
     lat, lng, phone: phoneOf(b.phone, 'a valid salon phone number'), open, close, closedDays,
     about: str(b.about, { field: 'about', max: 200, required: false }),
+    gap: [0, 5, 10].includes(Number(b.gap)) ? Number(b.gap) : 0,
   };
 }
 /** Services (of this salon) by id, all must exist. */
@@ -594,8 +625,10 @@ route('GET', '/api/bootstrap', () => {
     ratings: db.prepare('SELECT id, salon_id, barber_id, customer_name, stars, comment, at FROM ratings ORDER BY at DESC').all()
       .map(r => ({ id: r.id, salonId: r.salon_id, barberId: r.barber_id, customerName: publicName(r.customer_name), stars: r.stars, comment: r.comment, at: r.at })),
     // occupied time only – no customer details
-    busy: db.prepare(`SELECT salon_id, barber_id, date, start, duration FROM bookings WHERE status != 'cancelled' AND date >= ? AND date <= ?`)
-      .all(n.date, U.addDays(n.date, U.BOOK_DAYS)).map(b => ({ salonId: b.salon_id, barberId: b.barber_id, date: b.date, start: b.start, duration: b.duration })),
+    // real busy windows (follow delays and early finishes, include each salon's break)
+    busy: (() => { const gaps = Object.fromEntries(db.prepare('SELECT id, gap_min FROM salons').all().map(s => [s.id, s.gap_min || 0]));
+      return db.prepare(`SELECT salon_id, barber_id, date, start, duration, status, started_at, finished_at, delay_min FROM bookings WHERE status NOT IN ('cancelled', 'noshow') AND date >= ? AND date <= ?`)
+        .all(n.date, U.addDays(n.date, U.BOOK_DAYS)).map(b => { const w = busyWindow(b, gaps[b.salon_id] || 0, n); return w && { salonId: b.salon_id, barberId: b.barber_id, date: b.date, start: w.start, end: w.end }; }).filter(Boolean); })(),
   };
 });
 
@@ -628,7 +661,7 @@ route('POST', '/api/bookings', { auth: true }, ctx => {
   if (date < now.date || date > U.addDays(now.date, U.BOOK_DAYS - 1)) throw new HttpError(400, `You can book up to ${U.BOOK_DAYS} days ahead`);
   if (JSON.parse(salon.closed_days).includes(U.dayOfWeek(date))) throw new HttpError(400, 'The salon is closed on this day');
   const open = U.toMin(salon.open), close = U.toMin(salon.close);
-  if (start < open || start + duration > close || (start - open) % U.SLOT_STEP !== 0) throw new HttpError(400, 'This time is outside salon hours');
+  if (start < open || start + duration > close || (start - open) % (salon.gap_min ? 15 : U.SLOT_STEP) !== 0) throw new HttpError(400, 'This time is outside salon hours');
   if (date === now.date && start < now.min) throw new HttpError(400, 'This time has already passed. Please pick a later slot.');
 
   const out = tx(() => {
@@ -638,13 +671,14 @@ route('POST', '/api/bookings', { auth: true }, ctx => {
     const barberId = String(b.barberId || 'any');
     const barbers = eligibleBarbers(salon.id, svcs.map(s => s.id)).filter(x => barberId === 'any' || x.id === barberId);
     if (!barbers.length) throw new HttpError(400, barberId === 'any' ? 'No stylist offers all of these services together. Try booking them separately.' : 'This stylist does not offer all the selected services. Please choose another.');
-    const busy = db.prepare(`SELECT barber_id, start, duration FROM bookings WHERE salon_id = ? AND date = ? AND status != 'cancelled'`).all(salon.id, date);
+    const busy = busyWindows(salon.id, date, now);
+    const clashW = clashesWith(start, duration, salon.gap_min || 0);
+    const free = barbers.filter(br => !busy.some(w => w.barberId === br.id && clashW(w)));
+    if (!free.length) throw new HttpError(409, 'Sorry, that time is no longer free. Please pick another time.');
     const clash = overlaps(start, duration);
-    const free = barbers.filter(br => !busy.some(x => x.barber_id === br.id && clash(x)));
-    if (!free.length) throw new HttpError(409, 'Sorry, that slot was just booked. Please pick another time.');
     const mine = db.prepare(`SELECT start, duration FROM bookings WHERE user_id = ? AND date = ? AND status = 'confirmed'`).all(ctx.user.id, date);
     if (mine.some(clash)) throw new HttpError(409, 'You already have a booking at this time.');
-    const load = id => busy.filter(x => x.barber_id === id).length;
+    const load = id => busy.filter(x => x.barberId === id).length;
     const barber = free.sort((a, c) => load(a.id) - load(c.id))[0];
 
     const id = U.newId('k');
@@ -705,11 +739,38 @@ route('GET', '/api/staff/bookings', { staff: true }, ctx => {
 route('GET', '/api/staff/team', { staff: true }, ctx => {
   const svcMap = barberServiceMap();
   return {
+    timing: ctx.barberId ? undefined : serviceTiming(ctx.salon.id),
     salon: salonOut(ctx.salon),
     services: db.prepare('SELECT * FROM services WHERE salon_id = ? AND deleted = 0 ORDER BY rowid').all(ctx.salon.id).map(serviceOut),
     barbers: db.prepare(`SELECT ${BARBER_COLS} FROM barbers WHERE salon_id = ? AND deleted = 0`).all(ctx.salon.id).map(r => barberOut(r, svcMap, !ctx.barberId)),
   };
 });
+
+/**
+ * How long each service really takes, from the barbers' Start / Finish taps in the last 30 days.
+ * Only bookings with a single service count; obviously wrong ones (under 3 min, or over 3× the set time) are skipped.
+ * Median, so one very long or very short job doesn't skew it. Shown once there are 5 or more.
+ */
+const TIMING_MIN_SAMPLES = 5;
+function serviceTiming(salonId) {
+  const since = Date.now() - 30 * 864e5;
+  const rows = db.prepare(`SELECT barber_id, services, started_at, finished_at FROM bookings
+    WHERE salon_id = ? AND status = 'completed' AND started_at IS NOT NULL AND finished_at IS NOT NULL AND finished_at >= ?`).all(salonId, since);
+  const sets = {};                                    // serviceId → { all: [], byBarber: { id: [] } }
+  for (const r of rows) {
+    let svcs; try { svcs = JSON.parse(r.services); } catch { continue; }
+    if (!Array.isArray(svcs) || svcs.length !== 1) continue;
+    const mins = (r.finished_at - r.started_at) / 60e3;
+    if (mins < 3 || mins > svcs[0].duration * 3) continue;
+    const s = (sets[svcs[0].id] ||= { all: [], byBarber: {} });
+    s.all.push(mins); (s.byBarber[r.barber_id] ||= []).push(mins);
+  }
+  const median = a => { const x = [...a].sort((p, q) => p - q), m = x.length >> 1; return Math.round(x.length % 2 ? x[m] : (x[m - 1] + x[m]) / 2); };
+  return Object.entries(sets).filter(([, s]) => s.all.length >= TIMING_MIN_SAMPLES).map(([serviceId, s]) => ({
+    serviceId, n: s.all.length, median: median(s.all),
+    byBarber: Object.entries(s.byBarber).filter(([, a]) => a.length >= 3).map(([barberId, a]) => ({ barberId, n: a.length, median: median(a) })),
+  }));
+}
 
 function staffBooking(ctx) {
   const b = getBooking(ctx.params.id);
@@ -776,8 +837,10 @@ route('POST', '/api/staff/bookings', { staff: true }, ctx => {
     const barberId = ctx.barberId || String(body.barberId || '');
     const barber = eligibleBarbers(salon.id, svcs.map(s => s.id)).find(x => x.id === barberId);
     if (!barber) throw new HttpError(400, ctx.barberId ? 'You don’t offer all of these services – ask the owner to update your services.' : 'This barber does not offer all the selected services');
-    const busy = db.prepare(`SELECT start, duration FROM bookings WHERE barber_id = ? AND date = ? AND status != 'cancelled' AND NOT (status = 'completed' AND finished_at IS NOT NULL)`).all(barber.id, date);
-    if (busy.some(overlaps(start, duration))) throw new HttpError(409, `${barber.name} already has a booking at ${U.timeLabel(start)}. Pick another time.`);
+    // "Now" may start right after the last customer really finished: the break isn't forced on someone already in the chair
+    const gap = body.startNow ? 0 : salon.gap_min || 0;
+    const busy = busyWindows(salon.id, date, now, gap).filter(w => w.barberId === barber.id);
+    if (busy.some(clashesWith(start, duration, gap))) throw new HttpError(409, `${barber.name} already has a booking at ${U.timeLabel(start)}. Pick another time.`);
     const user = phone ? db.prepare('SELECT id FROM users WHERE phone = ?').get(phone) : null;
     const id = U.newId('k');
     db.prepare(`INSERT INTO bookings (id, code, salon_id, barber_id, barber_name, user_id, customer_name, customer_phone, services, duration, total, date, start, status, source, created_by, created_at)
@@ -863,15 +926,15 @@ route('POST', '/api/owner/salon', { auth: true }, ctx => {
   if (db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(ctx.user.id)) throw new HttpError(400, 'You already have a salon');
   const d = salonInput(ctx.body);
   const id = U.newId('s');
-  db.prepare(`INSERT INTO salons (id, owner_id, name, type, city, area, address, lat, lng, phone, open, close, closed_days, hue, about, accepting, approved, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)`)
-    .run(id, ctx.user.id, d.name, d.type, d.city, d.area, d.address, d.lat, d.lng, d.phone, d.open, d.close, JSON.stringify(d.closedDays), U.hashHue(d.name), d.about, Date.now());
+  db.prepare(`INSERT INTO salons (id, owner_id, name, type, city, area, address, lat, lng, phone, open, close, closed_days, hue, about, gap_min, accepting, approved, created_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)`)
+    .run(id, ctx.user.id, d.name, d.type, d.city, d.area, d.address, d.lat, d.lng, d.phone, d.open, d.close, JSON.stringify(d.closedDays), U.hashHue(d.name), d.about, d.gap, Date.now());
   return { salon: salonOut(getSalon(id)) };
 });
 route('PUT', '/api/owner/salon', { owner: true }, ctx => {
   const d = salonInput(ctx.body);
-  db.prepare(`UPDATE salons SET name = ?, type = ?, city = ?, area = ?, address = ?, lat = ?, lng = ?, phone = ?, open = ?, close = ?, closed_days = ?, about = ? WHERE id = ?`)
-    .run(d.name, d.type, d.city, d.area, d.address, d.lat, d.lng, d.phone, d.open, d.close, JSON.stringify(d.closedDays), d.about, ctx.salon.id);
+  db.prepare(`UPDATE salons SET name = ?, type = ?, city = ?, area = ?, address = ?, lat = ?, lng = ?, phone = ?, open = ?, close = ?, closed_days = ?, about = ?, gap_min = ? WHERE id = ?`)
+    .run(d.name, d.type, d.city, d.area, d.address, d.lat, d.lng, d.phone, d.open, d.close, JSON.stringify(d.closedDays), d.about, d.gap, ctx.salon.id);
   return { salon: salonOut(getSalon(ctx.salon.id)) };
 });
 route('POST', '/api/owner/salon/accepting', { owner: true }, ctx => {
