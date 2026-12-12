@@ -769,7 +769,7 @@ function viewCustomerProfile() {
       ${u ? alertsMenuItem() : ''}
       ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Kyoo admin</span>${ic('right', 'sm')}</button>` : ''}
       <button class="menu-item" data-act="openLocation"><span class="mi">${ic('pin', 'sm')}</span><span class="grow">Location: ${esc(ui.loc?.label || 'Not set')}</span>${ic('right', 'sm')}</button>
-      <button class="menu-item" data-act="setMode" data-mode="owner"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Salon owner / barber login</span>${ic('right', 'sm')}</button>
+      ${u ? '' : `<button class="menu-item" data-act="setMode" data-mode="owner"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Salon owner / barber login</span>${ic('right', 'sm')}</button>`}
       ${legalMenuItems()}
       ${u ? `<button class="menu-item red" data-act="customerLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button>` : ''}
     </div>
@@ -1238,8 +1238,7 @@ function viewStaffProfile() {
       <button class="menu-item" data-act="changePin"><span class="mi">🔢</span><span class="grow">Change PIN</span>${ic('right', 'sm')}</button>
       <button class="menu-item" data-act="changePassword"><span class="mi">🔑</span><span class="grow">Change password</span>${ic('right', 'sm')}</button>
       ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Kyoo admin</span>${ic('right', 'sm')}</button>` : ''}
-      ${cfg.customersOpen ? `<button class="menu-item" data-act="go" data-href="#/c/salon/${s.id}" data-mode-switch="customer"><span class="mi">👀</span><span class="grow">See salon as a customer</span>${ic('right', 'sm')}</button>
-      <button class="menu-item" data-act="setMode" data-mode="customer"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Switch to customer app</span>${ic('right', 'sm')}</button>` : ''}
+      ${cfg.customersOpen ? `<button class="menu-item" data-act="go" data-href="#/c/salon/${s.id}" data-mode-switch="customer"><span class="mi">👀</span><span class="grow">See salon as a customer</span>${ic('right', 'sm')}</button>` : ''}
       ${legalMenuItems()}
       <button class="menu-item red" data-act="ownerLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button>
     </div>
