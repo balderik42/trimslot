@@ -807,6 +807,36 @@ route('PUT', '/api/staff/barbers/:id/photo', { staff: true }, ctx => {
   return { photo: `/api/photos/${b.id}?v=${v}` };
 });
 
+/* ---- salon location from a Google Maps link ----
+   Owners who aren't at the salon paste a Maps link or "lat, lng". Long links and coordinates are read in the app;
+   short share links (maps.app.goo.gl/…) only show the place after a redirect, so the server follows it here.
+   Only Google Maps addresses are followed (never any other site), at most 5 redirects, 5 seconds. */
+const MAP_HOSTS = /^(maps\.app\.goo\.gl|goo\.gl|(www\.|maps\.)?google\.(com|co\.in))$/i;
+function coordsFrom(text) {
+  const t = decodeURIComponent(String(text || '')).replace(/\+/g, ' ');
+  const pats = [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /@(-?\d+\.\d+),\s*(-?\d+\.\d+)/, /[?&](?:q|query|ll|destination|center)=(-?\d+\.\d+),\s*(-?\d+\.\d+)/, /^\s*(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{2,3}\.\d+)\s*$/];
+  for (const p of pats) { const m = t.match(p); if (m) { const lat = +m[1], lng = +m[2]; if (lat > 6 && lat < 37 && lng > 68 && lng < 98) return { lat, lng }; } }
+  return null;
+}
+route('POST', '/api/owner/map-link', { auth: true }, async ctx => {
+  const raw = str(ctx.body.url, { field: 'a Google Maps link', max: 2000 });
+  let found = coordsFrom(raw);
+  let url;
+  try { url = new URL(raw.trim()); } catch { url = null; }
+  for (let hop = 0; !found && url && hop < 5; hop++) {
+    if (url.protocol !== 'https:' || !MAP_HOSTS.test(url.hostname)) break;
+    let res;
+    try { res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000), headers: { 'user-agent': 'Mozilla/5.0 (Kyoo salon setup)' } }); }
+    catch { throw new HttpError(502, 'Couldn’t open that link. Check your internet, or paste the coordinates instead.'); }
+    const next = res.headers.get('location');
+    if (!next) break;
+    url = new URL(next, url);
+    found = coordsFrom(url.href);
+  }
+  if (!found) throw new HttpError(400, 'Couldn’t find the location in that link. In Google Maps, press and hold on your salon to drop a pin, then Share → Copy link, and paste it here.');
+  return found;
+});
+
 /* ---- salon owner ---- */
 route('POST', '/api/owner/salon', { auth: true }, ctx => {
   if (db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(ctx.user.id)) throw new HttpError(400, 'You already have a salon');
