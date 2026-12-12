@@ -121,6 +121,47 @@ if (db.prepare('PRAGMA user_version').get().user_version < 2) {
   db.exec('PRAGMA user_version = 2');
 }
 
+
+/* ---- v5: invite booking (Phase 1.5) ----
+   Customers who come through a salon's private link sign in with EMAIL. Their mobile number is contact information
+   only (users.contact_phone): it never signs anyone in and never matches another account. users.phone (the sign-in
+   number of owners, barbers and SMS customers) therefore becomes optional; SQLite can't drop NOT NULL in place, so
+   the table is rebuilt once with the same columns and data. */
+{
+  const cols = db.prepare('PRAGMA table_info(users)').all();
+  if (cols.find(c => c.name === 'phone')?.notnull) {
+    const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get().sql;
+    const rebuilt = sql.replace(/^CREATE TABLE "?users"?/i, 'CREATE TABLE users_new').replace(/phone TEXT NOT NULL UNIQUE/i, 'phone TEXT UNIQUE');
+    if (!/^CREATE TABLE users_new/.test(rebuilt) || !/phone TEXT UNIQUE/.test(rebuilt)) throw new Error('users table: unexpected schema, migration stopped');
+    const names = cols.map(c => c.name).join(', ');
+    db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      db.exec(rebuilt);
+      db.exec(`INSERT INTO users_new (${names}) SELECT ${names} FROM users`);
+      db.exec('DROP TABLE users');
+      db.exec('ALTER TABLE users_new RENAME TO users');
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; } finally { db.exec('PRAGMA foreign_keys = ON'); }
+  }
+}
+addColumn('users', 'email', 'TEXT');                 // lower-cased; email sign-in (invite booking)
+addColumn('users', 'contact_phone', 'TEXT');         // contact only – never used to sign in or to find an account
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)');
+db.exec(`CREATE TABLE IF NOT EXISTS email_codes (
+  email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  sent_at INTEGER NOT NULL, window_start INTEGER NOT NULL, window_count INTEGER NOT NULL)`);
+addColumn('salons', 'invite_token', 'TEXT');         // the salon's booking code (6 digits) – customers type it, or open #/s/<code>
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_salons_invite ON salons(invite_token)');
+for (const s of db.prepare('SELECT id, invite_token FROM salons').all()) {
+  if (s.invite_token && U.SALON_CODE_RE.test(s.invite_token)) continue;      // earlier long link tokens become short codes
+  let code; do { code = U.salonCode(); } while (db.prepare('SELECT 1 FROM salons WHERE invite_token = ?').get(code));
+  db.prepare('UPDATE salons SET invite_token = ? WHERE id = ?').run(code, s.id);
+}
+addColumn('bookings', 'hold_until', 'INTEGER');       // status 'requested': the slot is held for the salon to answer until then
+addColumn('bookings', 'reject_reason', 'TEXT');
+db.exec("CREATE INDEX IF NOT EXISTS idx_bookings_requested ON bookings(status, hold_until)");
+
 /** Run fn inside a write transaction. */
 function tx(fn) {
   db.exec('BEGIN IMMEDIATE');

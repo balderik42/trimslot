@@ -33,6 +33,11 @@ const isValidPhone = p => typeof p === 'string' && /^[6-9]\d{9}$/.test(p);
 const cleanPhone = p => String(p || '').replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '');
 function hashHue(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+/** Salon code customers type to book: 6 digits (e.g. "482913"), never starting with 0. */
+const SALON_CODE_RE = /^[1-9]\d{5}$/;
+function salonCode() { return String(require('crypto').randomInt(100000, 1000000)); }
+/** What a customer typed → a code to look up: digits only (spaces and dashes dropped). */
+const normSalonCode = v => String(v ?? '').replace(/[\s-]/g, '');
 function bookingCode() {
   const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let s = ''; for (let i = 0; i < 6; i++) s += c[crypto.randomInt(c.length)];
@@ -58,4 +63,4 @@ function secretMatches(secret, stored) {
   return ok && !!stored;
 }
 
-module.exports = { hashSecret, secretMatches, SLOT_STEP, BOOK_DAYS, pad, newId, sha256, istNow, istAt, timeLabel, addDays, dayOfWeek, toMin, isValidDate, isValidTime, isValidPhone, cleanPhone, hashHue, mulberry32, bookingCode, HttpError };
+module.exports = { hashSecret, secretMatches, SLOT_STEP, BOOK_DAYS, pad, newId, sha256, istNow, istAt, timeLabel, addDays, dayOfWeek, toMin, isValidDate, isValidTime, isValidPhone, cleanPhone, hashHue, mulberry32, bookingCode, salonCode, normSalonCode, SALON_CODE_RE, HttpError };
