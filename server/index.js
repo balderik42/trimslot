@@ -42,6 +42,7 @@ const MAX_REQUESTS = 2;                                   // open requests a cus
 const APP_URL = (process.env.APP_URL || `http://localhost:${Number(process.env.PORT) || 5173}`).replace(/\/+$/, '');
 const DEV_MAIL = mail.PROVIDER === 'console' && process.env.NODE_ENV !== 'production';   // show the email code in the app
 const EMAIL_TTL = 10 * 60e3, EMAIL_RESEND = 30e3, EMAIL_MAX_PER_HOUR = 5, EMAIL_MAX_ATTEMPTS = 5, EMAIL_IP_PER_HOUR = 30;
+const ALLOW_SELF_SIGNUP = process.env.ALLOW_SELF_SIGNUP === '1';   // off: only Kyoo admins add salons
 const LINK_GONE_MSG = 'That salon code isn’t right, or the salon changed it. Please check the code with your salon.';
 const MIN_ANSWER_MIN = 15;                                // a request needs this many minutes of opening time for the salon to answer
 const CODE_MISSES_PER_HOUR = 30;                         // wrong salon codes per IP (stops guessing codes)
@@ -107,7 +108,7 @@ const bookingOut = r => {
     holdUntil: r.hold_until || null, rejectReason: r.reject_reason || null,
   };
 };
-const userOut = u => ({ id: u.id, phone: u.phone || null, name: u.name, email: u.email || null, contactPhone: u.contact_phone || null,
+const userOut = u => ({ id: u.id, phone: u.phone || null, name: u.name, email: u.email || null, contactPhone: u.contact_phone || null, mustChangePassword: !!u.must_change_pw,
   reminders: { dayBefore: u.remind_daybefore !== 0, rebookWeeks: u.rebook_weeks ?? 2 } });
 const REBOOK_CHOICES = [0, 2, 3, 4, 6];   // weeks; 0 = off
 const DELETED_NAME = 'Deleted user';
@@ -527,6 +528,8 @@ route('POST', '/api/auth/password', ctx => {
 });
 
 route('POST', '/api/auth/register', ctx => {
+  // salons join through Kyoo: the admin creates the owner's account and salon (POST /api/admin/salons)
+  if (!ALLOW_SELF_SIGNUP) throw new HttpError(403, 'Salon accounts are created by Kyoo. Please contact Kyoo to join.');
   loginIpCheck(ctx.ip);
   const name = str(ctx.body.name, { field: 'your name', min: 2, max: 40 });
   const phone = phoneOf(ctx.body.phone);
@@ -582,7 +585,7 @@ route('POST', '/api/me/password', { auth: true }, ctx => {
   const current = mine || barber?.password_hash;
   if (current && !secretMatches(String(ctx.body.currentPassword ?? ''), current)) throw new HttpError(400, 'Your current password is wrong');
   if (r.role === 'barber' && !mine) db.prepare('UPDATE barbers SET password_hash = ? WHERE id = ?').run(hashSecret(password), r.barberId);
-  else db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashSecret(password), u.id);
+  else db.prepare('UPDATE users SET password_hash = ?, must_change_pw = 0 WHERE id = ?').run(hashSecret(password), u.id);
   endSessionsOf(u.phone, ctx.tokenHash);   // other phones sign in again (their PINs keep working)
   return { ok: true };
 });
@@ -602,7 +605,7 @@ route('POST', '/api/admin/salons/:id/owner-password', { auth: true }, ctx => {
   const s = getSalon(ctx.params.id);
   const owner = s?.owner_id && db.prepare('SELECT id, phone FROM users WHERE id = ?').get(s.owner_id);
   if (!owner) throw new HttpError(404, 'Salon owner not found');
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashSecret(passwordOf(ctx.body.password)), owner.id);
+  db.prepare('UPDATE users SET password_hash = ?, must_change_pw = 1 WHERE id = ?').run(hashSecret(passwordOf(ctx.body.password)), owner.id);   // they choose their own at next sign-in
   forgetPhone(owner.phone);
   return { ok: true };
 });
@@ -669,8 +672,16 @@ function windowStats(days) {
   const due = q(`SELECT COUNT(*) n FROM bookings WHERE source = 'online' AND status NOT IN ('cancelled', 'requested', 'rejected', 'expired') AND ${inWin} AND (date < ? OR start <= ?)`, from, n.date, n.date, n.min);
   const onlineNoshows = q(`SELECT COUNT(*) n FROM bookings WHERE source = 'online' AND status = 'noshow' AND ${inWin}`, from, n.date);
   const since = Date.now() - days * 864e5;
+  const req = db.prepare(`SELECT COUNT(*) n, SUM(answered_at IS NOT NULL AND status != 'rejected') accepted, SUM(status = 'rejected') rejected,
+    SUM(status = 'expired') expired, AVG(CASE WHEN answered_at IS NOT NULL THEN answered_at - created_at END) answer_ms
+    FROM bookings WHERE via_request = 1 AND created_at >= ?`).get(since);
+  const done = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total), 0) value FROM bookings WHERE status = 'completed' AND ${inWin}`).get(from, n.date);
   return {
     days, onlineBookings: online, walkins, cancellations: cancelled, noshows,
+    requests: req.n || 0, accepted: req.accepted || 0, rejected: req.rejected || 0, expired: req.expired || 0,
+    acceptRate: req.n ? Math.round((req.accepted || 0) / req.n * 100) : 0, avgAnswerMin: req.answer_ms ? Math.round(req.answer_ms / 60e3) : null,
+    visits: done.n, visitValue: done.value,
+    newEmailCustomers: q('SELECT COUNT(*) n FROM users WHERE email IS NOT NULL AND created_at >= ?', since),
     noshowRate: due ? Math.round(onlineNoshows / due * 1000) / 10 : 0,
     newCustomers: q('SELECT COUNT(DISTINCT user_id) n FROM bookings WHERE user_id IS NOT NULL AND user_id IN (SELECT id FROM users WHERE created_at >= ?)', since),
     newSalons: q('SELECT COUNT(*) n FROM salons WHERE created_at >= ?', since),
@@ -682,11 +693,90 @@ route('GET', '/api/admin/overview', { auth: true }, ctx => {
   const salons = db.prepare(`SELECT s.*, u.phone AS owner_phone, u.name AS owner_name,
       (SELECT COUNT(*) FROM barbers b WHERE b.salon_id = s.id AND b.deleted = 0 AND b.active = 1) AS barbers,
       (SELECT COUNT(*) FROM services v WHERE v.salon_id = s.id AND v.deleted = 0) AS services,
-      (SELECT COUNT(*) FROM bookings k WHERE k.salon_id = s.id AND k.date >= ?) AS bookings30
-    FROM salons s LEFT JOIN users u ON u.id = s.owner_id ORDER BY s.approved, s.created_at DESC`).all(from30)
-    .map(r => ({ ...salonOut(r), ownerPhone: r.owner_phone || '', ownerName: r.owner_name || '', barbers: r.barbers, services: r.services, bookings30: r.bookings30 }));
-  return { salons, live: salons.filter(s => s.approved).length, stats: [windowStats(7), windowStats(30)] };
+      (SELECT COUNT(*) FROM bookings k WHERE k.salon_id = s.id AND k.date >= ? AND k.status NOT IN ('requested', 'rejected', 'expired')) AS bookings30,
+      (SELECT COALESCE(SUM(total), 0) FROM bookings k WHERE k.salon_id = s.id AND k.date >= ? AND k.status = 'completed') AS value30,
+      (SELECT COUNT(*) FROM bookings k WHERE k.salon_id = s.id AND k.via_request = 1 AND k.created_at >= ?) AS requests30,
+      (SELECT COUNT(*) FROM bookings k WHERE k.salon_id = s.id AND k.via_request = 1 AND k.created_at >= ? AND k.answered_at IS NOT NULL AND k.status != 'rejected') AS accepted30,
+      (SELECT COUNT(*) FROM customer_salons c WHERE c.salon_id = s.id) AS customers,
+      (SELECT MAX(created_at) FROM bookings k WHERE k.salon_id = s.id) AS last_booking,
+      (u.password_hash IS NOT NULL AND u.must_change_pw = 0) AS owner_active
+    FROM salons s LEFT JOIN users u ON u.id = s.owner_id ORDER BY s.approved, s.created_at DESC`).all(from30, from30, Date.now() - 30 * 864e5, Date.now() - 30 * 864e5)
+    .map(r => ({ ...salonOut(r), code: r.invite_token, ownerPhone: r.owner_phone || '', ownerName: r.owner_name || '', barbers: r.barbers, services: r.services, bookings30: r.bookings30,
+      value30: r.value30, requests30: r.requests30, accepted30: r.accepted30, customers: r.customers, lastBookingAt: r.last_booking || null, ownerSignedIn: !!r.owner_active }));
+  const q1 = sql => db.prepare(sql).get().n;
+  const totals = {
+    salonsLive: salons.filter(s => s.approved).length, salonsHidden: salons.filter(s => !s.approved).length,
+    barbers: q1('SELECT COUNT(*) n FROM barbers WHERE deleted = 0 AND active = 1'),
+    customers: q1(`SELECT COUNT(*) n FROM users u WHERE u.email IS NOT NULL OR (u.phone IS NOT NULL AND EXISTS (SELECT 1 FROM bookings b WHERE b.user_id = u.id)
+      AND NOT EXISTS (SELECT 1 FROM salons s WHERE s.owner_id = u.id))`),
+    bookings: q1("SELECT COUNT(*) n FROM bookings WHERE status NOT IN ('requested', 'rejected', 'expired')"),
+    visitValue: q1("SELECT COALESCE(SUM(total), 0) n FROM bookings WHERE status = 'completed'"),
+    openRequests: db.prepare("SELECT COUNT(*) n FROM bookings WHERE status = 'requested' AND hold_until > ?").get(Date.now()).n,
+  };
+  return { salons, live: totals.salonsLive, totals, stats: [windowStats(1), windowStats(7), windowStats(30)] };
 });
+/** Kyoo adds a salon: the owner's account (mobile + a first password they change at first sign-in) and the salon.
+    The owner then signs in and completes the details (photo, address, hours, barbers, services). */
+route('POST', '/api/admin/salons', { auth: true }, ctx => {
+  requireAdmin(ctx);
+  const b = ctx.body;
+  const ownerName = str(b.ownerName, { field: 'the owner\'s name', min: 2, max: 40 });
+  const phone = phoneOf(b.ownerPhone, 'the owner\'s 10-digit mobile number');
+  const password = passwordOf(b.password, 'first password');
+  const name = str(b.salonName, { field: 'the salon name', min: 2, max: 50 });
+  const type = ['men', 'women', 'unisex'].includes(b.type) ? b.type : 'men';
+  const city = CITIES[b.city] ? b.city : 'Kondotty';
+  const area = str(b.area, { field: 'the area', max: 40 });
+  if (ADMIN_PHONES.has(phone)) throw new HttpError(400, 'That is a Kyoo admin number. Use the owner\'s own number.');
+  if (db.prepare('SELECT 1 FROM barbers WHERE phone = ? AND deleted = 0').get(phone)) throw new HttpError(400, 'That number is a barber at a salon on Kyoo.');
+  const existing = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
+  if (existing && db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(existing.id)) throw new HttpError(400, 'That number already owns a salon on Kyoo.');
+  const id = U.newId('s'), code = newInviteToken();
+  tx(() => {
+    let ownerId = existing?.id;
+    if (existing) db.prepare('UPDATE users SET name = ?, password_hash = ?, must_change_pw = 1 WHERE id = ?').run(ownerName, hashSecret(password), existing.id);
+    else { ownerId = U.newId('u'); db.prepare('INSERT INTO users (id, phone, name, created_at, password_hash, must_change_pw) VALUES (?, ?, ?, ?, ?, 1)').run(ownerId, phone, ownerName, Date.now(), hashSecret(password)); }
+    db.prepare(`INSERT INTO salons (id, owner_id, name, type, city, area, address, lat, lng, phone, open, close, closed_days, hue, about, gap_min, accepting, approved, created_at, invite_token)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '09:00', '21:00', '[]', ?, '', 0, 1, 1, ?, ?)`)
+      .run(id, ownerId, name, type, city, area, area, CITIES[city].lat, CITIES[city].lng, phone, U.hashHue(name), Date.now(), code);
+  });
+  forgetPhone(phone);
+  return { salon: { ...salonOut(getSalon(id)), code } };
+});
+/** Everything about one salon, for the Kyoo team. */
+route('GET', '/api/admin/salons/:id', { auth: true }, ctx => {
+  requireAdmin(ctx);
+  const s = getSalon(ctx.params.id); if (!s) throw new HttpError(404, 'Salon not found');
+  const owner = db.prepare('SELECT name, phone, created_at, must_change_pw, password_hash IS NOT NULL AS has_pw FROM users WHERE id = ?').get(s.owner_id) || {};
+  const svcMap = barberServiceMap();
+  return {
+    salon: { ...salonOut(s), code: s.invite_token },
+    owner: { name: owner.name || '', phone: owner.phone || '', since: owner.created_at || null, signedIn: !!owner.has_pw && !owner.must_change_pw },
+    barbers: db.prepare(`SELECT ${BARBER_COLS} FROM barbers WHERE salon_id = ? AND deleted = 0`).all(s.id).map(r => barberOut(r, svcMap, true)),
+    services: db.prepare('SELECT * FROM services WHERE salon_id = ? AND deleted = 0 ORDER BY rowid').all(s.id).map(serviceOut),
+    customers: db.prepare('SELECT COUNT(*) n FROM customer_salons WHERE salon_id = ?').get(s.id).n,
+    bookings: db.prepare(`${BOOKING_SELECT} WHERE b.salon_id = ? ORDER BY b.created_at DESC LIMIT 40`).all(s.id).map(bookingOut),
+  };
+});
+/** Customers (email accounts, and mobile accounts that booked), newest first; q searches name / email / mobile. */
+route('GET', '/api/admin/customers', { auth: true }, ctx => {
+  requireAdmin(ctx);
+  const q = String(ctx.query?.q || '').trim().toLowerCase().slice(0, 60);
+  const like = '%' + q.replace(/[%_]/g, '') + '%';
+  const rows = db.prepare(`SELECT u.id, u.name, u.email, u.phone, u.contact_phone, u.created_at,
+      (SELECT COUNT(*) FROM bookings b WHERE b.user_id = u.id AND b.status NOT IN ('requested', 'rejected', 'expired')) AS bookings,
+      (SELECT COUNT(*) FROM bookings b WHERE b.user_id = u.id AND b.status = 'completed') AS visits,
+      (SELECT COUNT(*) FROM bookings b WHERE b.user_id = u.id AND b.status = 'noshow') AS noshows,
+      (SELECT MAX(b.created_at) FROM bookings b WHERE b.user_id = u.id) AS last_booking,
+      (SELECT GROUP_CONCAT(s.name, ', ') FROM customer_salons c JOIN salons s ON s.id = c.salon_id WHERE c.user_id = u.id) AS salons
+    FROM users u
+    WHERE (u.email IS NOT NULL OR (u.phone IS NOT NULL AND EXISTS (SELECT 1 FROM bookings b WHERE b.user_id = u.id) AND NOT EXISTS (SELECT 1 FROM salons s WHERE s.owner_id = u.id)))
+      AND (? = '' OR LOWER(u.name) LIKE ? OR LOWER(COALESCE(u.email, '')) LIKE ? OR COALESCE(u.phone, '') LIKE ? OR COALESCE(u.contact_phone, '') LIKE ?)
+    ORDER BY u.created_at DESC LIMIT 300`).all(q, like, like, like, like);
+  return { customers: rows.map(r => ({ id: r.id, name: r.name, email: r.email, phone: r.phone, contactPhone: r.contact_phone, joined: r.created_at,
+    bookings: r.bookings, visits: r.visits, noShows: r.noshows, lastBookingAt: r.last_booking, salons: r.salons || '' })) };
+});
+
 route('POST', '/api/admin/salons/:id/approve', { auth: true }, ctx => {
   requireAdmin(ctx);
   const s = getSalon(ctx.params.id);
@@ -894,6 +984,7 @@ route('POST', '/api/bookings', { auth: true }, ctx => {
     db.prepare(`INSERT INTO bookings (id, code, salon_id, barber_id, barber_name, user_id, customer_name, customer_phone, services, duration, total, date, start, status, source, created_by, created_at, hold_until)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?)`)
       .run(id, U.bookingCode(), salon.id, barber.id, barber.name, ctx.user.id, name, contact, JSON.stringify(snapshot), duration, total, date, start, viaInvite ? 'requested' : 'confirmed', ctx.user.id, Date.now(), holdUntil);
+    if (viaInvite) db.prepare('UPDATE bookings SET via_request = 1 WHERE id = ?').run(id);
     if (!ctx.user.name) db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, ctx.user.id);
     if (!viaInvite) recomputeDelays(salon.id, barber.id, date);
     return { booking: bookingOut(getBooking(id)) };
@@ -1211,7 +1302,7 @@ route('POST', '/api/staff/bookings/:id/accept', { staff: true }, ctx => {
   const b = staffBooking(ctx);
   if (b.status !== 'requested') throw new HttpError(400, b.status === 'expired' ? 'This request has run out of time.' : 'This request was already answered.');
   if (!(b.hold_until > Date.now())) { expireRequests(); throw new HttpError(400, 'This request has run out of time.'); }
-  db.prepare("UPDATE bookings SET status = 'confirmed', hold_until = NULL WHERE id = ? AND status = 'requested'").run(b.id);
+  db.prepare("UPDATE bookings SET status = 'confirmed', hold_until = NULL, answered_at = ? WHERE id = ? AND status = 'requested'").run(Date.now(), b.id);
   recomputeDelays(b.salon_id, b.barber_id, b.date);
   tellCustomer(b, 'confirmed', 'Booking confirmed ✅', `${b.salon_name} confirmed your ${dayText(b.date)}, ${U.timeLabel(b.start)} booking with ${b.barber_name}. Code ${b.code}.`);
   bookingEmail(b.id, 'confirmed');
@@ -1221,7 +1312,7 @@ route('POST', '/api/staff/bookings/:id/reject', { staff: true }, ctx => {
   const b = staffBooking(ctx);
   if (b.status !== 'requested') throw new HttpError(400, b.status === 'expired' ? 'This request has run out of time.' : 'This request was already answered.');
   const reason = str(ctx.body.reason, { field: 'reason', max: 120, required: false });
-  db.prepare("UPDATE bookings SET status = 'rejected', reject_reason = ?, hold_until = NULL WHERE id = ? AND status = 'requested'").run(reason || null, b.id);
+  db.prepare("UPDATE bookings SET status = 'rejected', reject_reason = ?, hold_until = NULL, answered_at = ? WHERE id = ? AND status = 'requested'").run(reason || null, Date.now(), b.id);
   tellCustomer(b, 'rejected', 'Time not available', `Sorry, ${b.salon_name} couldn't take your ${dayText(b.date)}, ${U.timeLabel(b.start)} request${reason ? ` (${reason})` : ''}. Please pick another time.`);
   bookingEmail(b.id, 'rejected');
   return { booking: bookingOut(getBooking(b.id)) };
@@ -1357,6 +1448,8 @@ route('POST', '/api/owner/map-link', { auth: true }, async ctx => {
 
 /* ---- salon owner ---- */
 route('POST', '/api/owner/salon', { auth: true }, ctx => {
+  // salons are added by Kyoo (an owner without a salon can't make one) – kept for self sign-up mode
+  if (!ALLOW_SELF_SIGNUP && !isAdmin(ctx.user)) throw new HttpError(403, 'Salons are added by Kyoo. Please contact Kyoo.');
   // salon accounts sign in with mobile + password; an email (customer) account can't become a salon owner
   if (!ctx.user.phone) throw new HttpError(403, 'Salon owners sign in with their mobile number and password. Please sign out and use "New salon".');
   if (db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(ctx.user.id)) throw new HttpError(400, 'You already have a salon');

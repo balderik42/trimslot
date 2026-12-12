@@ -160,6 +160,9 @@ for (const s of db.prepare('SELECT id, invite_token FROM salons').all()) {
 }
 /* the salons a customer added with a salon code ("My salons"); they keep them even if the salon changes its code */
 db.exec('CREATE TABLE IF NOT EXISTS customer_salons (user_id TEXT NOT NULL, salon_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, salon_id))');
+addColumn('users', 'must_change_pw', 'INTEGER NOT NULL DEFAULT 0');   // password set by Kyoo: the owner chooses their own at first sign-in
+addColumn('bookings', 'via_request', 'INTEGER NOT NULL DEFAULT 0');      // made as a request (salon code) – for company numbers
+addColumn('bookings', 'answered_at', 'INTEGER');                          // when the salon accepted or rejected the request
 addColumn('bookings', 'hold_until', 'INTEGER');       // status 'requested': the slot is held for the salon to answer until then
 addColumn('bookings', 'reject_reason', 'TEXT');
 db.exec("CREATE INDEX IF NOT EXISTS idx_bookings_requested ON bookings(status, hold_until)");

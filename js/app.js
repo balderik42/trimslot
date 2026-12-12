@@ -1009,12 +1009,11 @@ function viewOwnerLogin() {
       <button class="btn block mt8" type="submit">Sign in ${ic('right', 'sm')}</button></form>
       <button class="link block center mt16" data-act="usePassword">Forgot PIN or not you? Sign in with password</button></div>
     ${demo}</div>`;
-  const reg = st.bizTab === 'register';
+  const reg = false;   // salons are added by Kyoo – no sign-up here
   return `<div class="screen no-tab">${head}
-    <h1 class="greet mt24">Grow your salon with <span>online bookings</span></h1>
-    <p class="muted mt12" style="line-height:1.5">Owners: list your salon for free. Barbers: sign in with your mobile number and the password your salon owner gave you. After the first time, you only need your PIN.</p>
+    <h1 class="greet mt24">Sign in to <span>your salon</span></h1>
+    <p class="muted mt12" style="line-height:1.5">Owners: use the mobile number and password Kyoo gave you. Barbers: use the password your salon owner gave you. After the first time, you only need your PIN.</p>
     <div class="card mt24">
-      <div class="seg"><button class="${reg ? '' : 'on'}" data-act="bizTab" data-t="login">Sign in</button><button class="${reg ? 'on' : ''}" data-act="bizTab" data-t="register">New salon</button></div>
       ${reg ? `<form data-form="pwRegister" class="mt16">
         <div class="field"><label>Your name</label><input class="input" name="name" required maxlength="40" autocomplete="name" placeholder="e.g. Rahul Sharma"/></div>
         <div class="field"><label>Mobile number</label><div class="phone-wrap"><span>+91</span><input name="phone" inputmode="numeric" maxlength="10" autocomplete="username" required placeholder="10-digit mobile"/></div></div>
@@ -1027,10 +1026,22 @@ function viewOwnerLogin() {
         ${PW_INPUT('password', 'Password')}
         <button class="btn block mt8" type="submit">Sign in ${ic('right', 'sm')}</button>
         <p class="hint center mt8">Forgot your password? Barbers: ask your salon owner. Owners: contact Kyoo support.</p>
+        <p class="hint center mt8">Want your salon on Kyoo? Contact the Kyoo team – we set it up for you.</p>
       </form>`}
     </div>
     ${dev ? `<button class="link block center mt16" data-act="usePin">Back to PIN sign-in</button>` : ''}
     ${demo}</div>`;
+}
+/** First sign-in with a password Kyoo set: the owner chooses their own. */
+function viewNewPassword() {
+  return `<div class="screen no-tab">
+    <div class="brand mt16">${kyooLogo(28, false, true)}<span class="biz">for Business</span></div>
+    <h1 class="greet mt24">Choose your <span>own password</span></h1>
+    <p class="muted mt12" style="line-height:1.5">Kyoo gave you a first password. Choose your own now – only you will know it.</p>
+    <div class="card mt24"><form data-form="firstPassword">
+      ${st.tempPw ? '' : PW_INPUT('current', 'Password Kyoo gave you')}
+      ${PW_INPUT('newPw', 'New password', true)}${PW_INPUT('newPw2', 'Type it again', true)}
+      <button class="btn block mt8" type="submit">Save and continue ${ic('right', 'sm')}</button></form></div></div>`;
 }
 /** After a password sign-in: choose the PIN for this phone. */
 function viewSetPin() {
@@ -1077,6 +1088,7 @@ const pwPair = fd => {
 };
 async function afterShopLogin(r) {
   await loadPublic(); await afterLogin(r);   // own salon last: one waiting for approval isn't in the public list
+  if (r.user.mustChangePassword) { go('#/o/newpw'); render(); return; }   // password from Kyoo: choose your own first
   const dev = getDevice();
   if (dev && dev.userId === r.user.id) return goStaffHome(r);
   go('#/o/setpin'); render();                // first time on this phone (or another person): choose a PIN
@@ -1422,7 +1434,15 @@ const rerenderWalkin = () => { const b = $('#walkinBox'); if (b) b.innerHTML = w
 
 /* ---- sales ---- */
 /* ---- TrimSlot admin: approve salons, weekly numbers ---- */
-const adminData = { salons: [], stats: [], live: 0, at: 0, loading: false };
+const adminData = { salons: [], stats: [], totals: {}, live: 0, at: 0, loading: false };
+const adminCust = { list: [], q: '', at: 0, loading: false };
+async function loadAdminCustomers() {
+  adminCust.loading = true;
+  try { adminCust.list = (await api('/admin/customers?q=' + encodeURIComponent(adminCust.q))).customers; adminCust.at = Date.now(); }
+  catch (e) { toast(e.message); }
+  finally { adminCust.loading = false; }
+  if (location.hash.startsWith('#/admin')) render();
+}
 async function loadAdmin() {
   adminData.loading = true;
   try { Object.assign(adminData, await api('/admin/overview'), { at: Date.now() }); }
@@ -1430,35 +1450,103 @@ async function loadAdmin() {
   finally { adminData.loading = false; }
   if (location.hash.startsWith('#/admin')) render();
 }
+/* =========================================================
+   Kyoo dashboard (#/admin) – for the Kyoo team: numbers, salons, customers, add a salon
+   ========================================================= */
+const ago = ms => { if (!ms) return '–'; const d = Math.floor((Date.now() - ms) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; };
 function viewAdmin() {
-  const [w, m] = adminData.stats;
-  const pending = adminData.salons.filter(s => !s.approved);
-  const row = (label, k, fmt = v => v) => `<tr><td>${label}</td><td>${w ? fmt(w[k]) : '–'}</td><td>${m ? fmt(m[k]) : '–'}</td></tr>`;
-  const card = s => `<div class="card">
-    <div class="row between"><div style="min-width:0"><h3 class="ellipsis" style="font-size:16px;font-weight:800">${esc(s.name)}</h3>
-      <p class="small muted">${esc(s.area)}, ${esc(s.city)} · ${esc(s.type)}</p>
-      <p class="xs muted mt8">Owner: ${esc(s.ownerName || '–')} · +91 ${esc(s.ownerPhone)} · ${s.barbers} barber${s.barbers === 1 ? '' : 's'} · ${s.services} services · ${s.bookings30} bookings (30 days)</p></div>
-      <span class="status ${s.approved ? 'completed' : 'confirmed'}">${s.approved ? 'Live' : 'Waiting'}</span></div>
-    <div class="acts mt12">${s.approved
-      ? `<button class="btn danger" data-act="adminApprove" data-id="${s.id}" data-v="0">Hide</button>`
-      : `<button class="btn" data-act="adminApprove" data-id="${s.id}" data-v="1">${ic('check', 'xs')} Approve</button>`}
-      ${s.phone ? `<a class="btn ghost" href="tel:+91${esc(s.phone)}">${ic('phone', 'xs')} Call salon</a>` : ''}
-      ${s.ownerPhone ? `<button class="btn ghost" data-act="adminOwnerPw" data-id="${s.id}">🔑 Reset owner password</button>` : ''}</div>
+  const tab = st.aTab || 'overview';
+  const tabs = [['overview', 'Overview'], ['salons', 'Salons'], ['customers', 'Customers'], ['add', '+ Add salon']];
+  let body;
+  if (!adminData.at) body = '<div class="splash" style="min-height:160px"><div class="spinner"></div></div>';
+  else if (tab === 'salons') body = adminSalonsHTML();
+  else if (tab === 'customers') body = adminCustomersHTML();
+  else if (tab === 'add') body = adminAddHTML();
+  else body = adminOverviewHTML();
+  return `<div class="screen no-tab admin">
+    <div class="row between"><div><small class="muted xs bold">KYOO TEAM</small><h1 class="page-title" style="margin:0">Dashboard</h1></div>
+      <div class="row" style="gap:8px"><button class="icon-btn" data-act="adminRefresh" aria-label="Refresh">↻</button><button class="icon-btn" data-act="adminSignOut" aria-label="Sign out">${ic('logout', 'sm')}</button></div></div>
+    <div class="chips scroll-x mt16">${tabs.map(([k, l]) => `<button class="chip ${tab === k ? 'on' : ''}" data-act="aTab" data-t="${k}">${l}</button>`).join('')}</div>
+    ${body}
   </div>`;
-  return `<div class="screen no-tab">
-    <div class="row between"><h1 class="page-title">Kyoo admin</h1><button class="btn ghost sm" data-act="adminRefresh">Refresh</button></div>
-    ${adminData.at ? '' : '<div class="splash" style="min-height:120px"><div class="spinner"></div></div>'}
-    <div class="card"><table class="admin-stats"><thead><tr><th></th><th>7 days</th><th>30 days</th></tr></thead><tbody>
-      <tr><td>Salons live</td><td colspan="2">${adminData.live}</td></tr>
-      ${row('Online bookings', 'onlineBookings')}${row('Walk-ins', 'walkins')}${row('Cancellations', 'cancellations')}
-      ${row('No-shows', 'noshows')}${row('No-show rate (online)', 'noshowRate', v => v + '%')}${row('New customers', 'newCustomers')}${row('New salons', 'newSalons')}
-    </tbody></table></div>
-    <div class="section-head"><h2>Waiting for approval (${pending.length})</h2></div>
-    ${pending.length ? pending.map(card).join('') : '<p class="muted small">Nothing waiting.</p>'}
-    <div class="section-head"><h2>Live salons (${adminData.live})</h2></div>
-    ${adminData.salons.filter(s => s.approved).map(card).join('')}
-    <button class="link mt24" data-act="go" data-href="#/">Back to the app</button>
-  </div>`;
+}
+function adminOverviewHTML() {
+  const t = adminData.totals || {}, [d, w, m] = adminData.stats;
+  const tile = (label, v, hl) => `<div class="stat${hl ? ' hl' : ''}"><small>${label}</small><b>${v}</b></div>`;
+  const row = (label, k, fmt = v => v ?? '–') => `<tr><td>${label}</td><td>${d ? fmt(d[k]) : '–'}</td><td>${w ? fmt(w[k]) : '–'}</td><td>${m ? fmt(m[k]) : '–'}</td></tr>`;
+  const top = [...adminData.salons].filter(s => s.approved).sort((a, b) => b.bookings30 - a.bookings30).slice(0, 5);
+  return `<div class="stats mt16">${tile('Salons live', t.salonsLive ?? 0, true)}${tile('Customers', t.customers ?? 0)}</div>
+    <div class="stats">${tile('Bookings (all time)', t.bookings ?? 0)}${tile('Visit value', inr(t.visitValue || 0))}</div>
+    <div class="stats">${tile('Barbers working', t.barbers ?? 0)}${tile('Requests waiting now', t.openRequests ?? 0)}</div>
+    <div class="card"><table class="admin-stats"><thead><tr><th></th><th>Today</th><th>7 days</th><th>30 days</th></tr></thead><tbody>
+      ${row('Booking requests', 'requests')}${row('Accepted', 'acceptRate', v => v + '%')}${row('Avg time to answer', 'avgAnswerMin', v => v == null ? '–' : v + ' min')}
+      ${row('Expired (no answer)', 'expired')}${row('Rejected', 'rejected')}
+      ${row('Online bookings', 'onlineBookings')}${row('Walk-ins', 'walkins')}${row('Visits done', 'visits')}${row('Visit value', 'visitValue', v => inr(v || 0))}
+      ${row('No-shows', 'noshows')}${row('No-show rate', 'noshowRate', v => v + '%')}${row('Cancellations', 'cancellations')}
+      ${row('New customers', 'newEmailCustomers')}${row('New salons', 'newSalons')}
+    </tbody></table><p class="hint mt8">Visit value = price of finished visits (customers pay at the salon). Requests count by when they were sent; bookings by their date.</p></div>
+    <div class="section-head"><h2>Top salons (30 days)</h2></div>
+    ${top.length ? top.map(s => `<div class="list-item tap" data-act="adminSalon" data-id="${s.id}"><div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(s.name)}</h4><p>${esc(s.area)} · ${s.customers} customers</p></div><b>${s.bookings30}</b></div>`).join('') : '<p class="muted small">No bookings yet.</p>'}`;
+}
+function adminSalonsHTML() {
+  const q = (st.aQ || '').toLowerCase();
+  const list = adminData.salons.filter(s => !q || [s.name, s.area, s.city, s.ownerName, s.ownerPhone, s.code].join(' ').toLowerCase().includes(q));
+  return `<input class="input mt16" data-input="aQ" value="${esc(st.aQ || '')}" placeholder="Search name, area, owner, mobile or code"/>
+    <p class="muted small mt8">${list.length} salon${list.length === 1 ? '' : 's'} · ${adminData.totals?.salonsHidden || 0} hidden</p>
+    ${list.map(s => `<div class="card admin-salon">
+      <div class="row between" style="align-items:flex-start"><div style="min-width:0"><h3 class="ellipsis">${esc(s.name)}</h3><p class="small muted">${esc(s.area)}, ${esc(s.city)} · code <b>${esc(s.code || '–')}</b></p></div>
+        <span class="status ${s.approved ? 'confirmed' : 'cancelled'}">${s.approved ? 'Live' : 'Hidden'}</span></div>
+      <p class="small mt8">👤 ${esc(s.ownerName || '–')} · +91 ${esc(s.ownerPhone)} · ${s.ownerSignedIn ? '<span class="ok-text">signed in</span>' : '<span class="warn-text">hasn’t signed in yet</span>'}</p>
+      <div class="mini-stats"><span><b>${s.barbers}</b> barbers</span><span><b>${s.services}</b> services</span><span><b>${s.customers}</b> customers</span><span><b>${s.bookings30}</b> bookings 30d</span>
+        <span><b>${s.accepted30}/${s.requests30}</b> accepted</span><span><b>${inr(s.value30)}</b> 30d</span><span>last booking <b>${ago(s.lastBookingAt)}</b></span></div>
+      <div class="acts mt12"><button class="btn" data-act="adminSalon" data-id="${s.id}">Details</button>
+        ${s.approved ? `<button class="btn outline" data-act="adminApprove" data-id="${s.id}" data-v="0">Hide</button>` : `<button class="btn outline" data-act="adminApprove" data-id="${s.id}" data-v="1">Show</button>`}
+        <a class="btn ghost" href="tel:+91${esc(s.ownerPhone)}">${ic('phone', 'xs')} Call</a>
+        <button class="btn ghost" data-act="adminOwnerPw" data-id="${s.id}">🔑 Password</button></div>
+    </div>`).join('') || '<p class="muted small mt16">No salons match.</p>'}`;
+}
+function adminCustomersHTML() {
+  if (!adminCust.at && !adminCust.loading) loadAdminCustomers();
+  return `<form class="row mt16" data-form="aCustSearch" style="gap:8px"><input class="input grow" name="q" value="${esc(adminCust.q)}" placeholder="Search name, email or mobile"/><button class="btn" type="submit">Search</button></form>
+    <p class="muted small mt8">${adminCust.list.length}${adminCust.list.length === 300 ? '+' : ''} customer${adminCust.list.length === 1 ? '' : 's'}${adminCust.q ? ` for “${esc(adminCust.q)}”` : ''}</p>
+    ${adminCust.loading && !adminCust.at ? '<div class="splash" style="min-height:120px"><div class="spinner"></div></div>' : adminCust.list.map(u => `<div class="card admin-cust">
+      <div class="row between"><h3 class="ellipsis">${esc(u.name || '–')}</h3><small class="muted">joined ${ago(u.joined)}</small></div>
+      <p class="small">${u.email ? `✉️ ${esc(u.email)}` : ''}${u.phone ? ` 📱 +91 ${esc(u.phone)}` : ''}${u.contactPhone ? ` · 📞 <a href="tel:+91${esc(u.contactPhone)}">+91 ${esc(u.contactPhone)}</a>` : ''}</p>
+      <div class="mini-stats"><span><b>${u.bookings}</b> bookings</span><span><b>${u.visits}</b> visits</span><span><b>${u.noShows}</b> no-shows</span><span>last <b>${ago(u.lastBookingAt)}</b></span></div>
+      ${u.salons ? `<p class="xs muted mt8">Salons: ${esc(u.salons)}</p>` : ''}
+    </div>`).join('')}`;
+}
+function adminAddHTML() {
+  return `<div class="card mt16"><h3 style="font-size:17px;font-weight:800">Add a salon</h3>
+    <p class="hint" style="margin:4px 0 14px">Salons can't sign up themselves. Add the owner here; they sign in with their mobile number and this first password, choose their own password, then add the photo, address, hours, barbers and services. The salon is live straight away – it shows to customers once it has barbers and services.</p>
+    <form data-form="adminAddSalon">
+      <div class="field"><label>Salon name</label><input class="input" name="salonName" required maxlength="50" placeholder="e.g. Royal Cuts"/></div>
+      <div class="grid2"><div class="field"><label>Salon for</label><select name="type"><option value="men">Men</option><option value="women">Women</option><option value="unisex">Unisex</option></select></div>
+        <div class="field"><label>City</label><select name="city">${Object.keys(CITIES).map(k => `<option ${k === DEFAULT_CITY ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div></div>
+      <div class="field"><label>Area / locality</label><input class="input" name="area" required maxlength="40" placeholder="e.g. Market Road"/></div>
+      <div class="field"><label>Owner's name</label><input class="input" name="ownerName" required maxlength="40"/></div>
+      <div class="field"><label>Owner's mobile (they sign in with it)</label><div class="phone-wrap"><span>+91</span><input name="ownerPhone" required inputmode="numeric" maxlength="10"/></div></div>
+      ${PW_INPUT('password', 'First password (tell the owner)', true)}
+      <button class="btn block mt8" type="submit">${ic('plus', 'sm')} Add salon</button>
+    </form></div>`;
+}
+function adminSalonSheet(d) {
+  const s = d.salon, o = d.owner;
+  return `<h2>${esc(s.name)}</h2><p class="sub">${esc(s.address)}, ${esc(s.city)} · code <b>${esc(s.code)}</b> · ${s.approved ? 'Live' : 'Hidden'}</p>
+    <div class="summary">
+      <div class="ln"><span>Owner</span><b>${esc(o.name)} · +91 ${esc(o.phone)}</b></div>
+      <div class="ln"><span>Owner signed in</span><b>${o.signedIn ? 'Yes' : 'Not yet'}</b></div>
+      <div class="ln"><span>Salon phone</span><b>+91 ${esc(s.phone)}</b></div>
+      <div class="ln"><span>Hours</span><b>${timeLabel(toMin(s.open))} – ${timeLabel(toMin(s.close))}${s.closedDays.length ? ` · closed ${s.closedDays.map(x => DAYS[x]).join(', ')}` : ''}</b></div>
+      <div class="ln"><span>Customers added it</span><b>${d.customers}</b></div>
+      <div class="ln"><span>Location</span><b><a href="https://www.google.com/maps?q=${s.lat},${s.lng}" target="_blank" rel="noopener">Open map</a></b></div>
+    </div>
+    <h3 class="sheet-h">Barbers (${d.barbers.length})</h3>
+    ${d.barbers.map(b => `<div class="ln-row"><span>${esc(b.name)}${b.active ? '' : ' (off)'}</span><small>${b.phone ? '+91 ' + esc(b.phone) + (b.hasPin ? ' · login ✓' : ' · no password') : 'no login'}</small></div>`).join('') || '<p class="muted small">None yet</p>'}
+    <h3 class="sheet-h">Services (${d.services.length})</h3>
+    ${d.services.map(v => `<div class="ln-row"><span>${esc(v.name)}</span><small>${durLabel(v.duration)} · ${inr(v.price)}</small></div>`).join('') || '<p class="muted small">None yet</p>'}
+    <h3 class="sheet-h">Latest bookings</h3>
+    ${d.bookings.map(b => `<div class="ln-row"><span>${dateLabel(b.date).split(',')[0]} ${timeLabel(b.start)} · ${esc(b.customerName)}</span><small>${esc(b.services.map(v => v.name).join(', '))} · ${inr(b.total)} · ${statusLabel(b.status)}</small></div>`).join('') || '<p class="muted small">No bookings yet</p>'}`;
 }
 
 function viewSales() {
@@ -1657,6 +1745,7 @@ function render() {
     if (ui.mode !== 'owner') { ui.mode = 'owner'; saveUI(); }
     if (!ui.user) { if (page !== 'login') return go('#/o/login'); html = viewOwnerLogin(); }
     else if (!ui.user.phone) html = viewEmailOnShop();     // signed in as an email customer (invite link)
+    else if (ui.user.mustChangePassword || page === 'newpw') { if (!ui.user.mustChangePassword) return go('#/o/dashboard'); if (page !== 'newpw') return go('#/o/newpw'); html = viewNewPassword(); }
     else if (page === 'setpin') html = viewSetPin();
     else if (!ui.role || !staffSalon()) { if (page !== 'setup') return go('#/o/setup'); html = viewOwnerSetup(); }
     else {
@@ -1717,7 +1806,10 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
     setToken(null); clearUser(); auth.mode = null; seenNotes.clear();
     await refreshAll(); go('#/'); render(); toast('Your account has been deleted');
   },
-  adminRefresh: () => { adminData.at = 0; render(); },
+  adminRefresh: () => { adminData.at = 0; adminCust.at = 0; render(); },
+  aTab: el => { st.aTab = el.dataset.t; render(); },
+  adminSalon: async el => { const d = await api('/admin/salons/' + el.dataset.id); openSheet(adminSalonSheet(d)); },
+  adminSignOut: async () => { if (!confirm('Sign out?')) return; await logout(); go('#/o/login'); render(); },
   adminApprove: async el => {
     const on = el.dataset.v === '1';
     const s = adminData.salons.find(x => x.id === el.dataset.id);
@@ -2054,6 +2146,7 @@ const F = {
     const phone = cleanPhone(fd.get('phone'));
     if (!validPhone(phone)) return toast('Enter a valid 10-digit mobile number');
     const r = await api('/auth/password', { method: 'POST', body: { phone, password: String(fd.get('password') || '') } });
+    st.tempPw = String(fd.get('password') || '');     // to choose their own if Kyoo set this one
     await afterShopLogin(r);
   },
   pwRegister: async (f, fd) => {
@@ -2122,6 +2215,30 @@ const F = {
     if (!/^\d{6}$/.test(code)) return toast('The salon code has 6 digits, e.g. 482913');
     if (!ui.user || !token) { my.pendingCode = code; ui.mode = 'k'; saveUI(); return go('#/k'); }
     return addSalonCode(code).then(s => { f.reset(); toast(`${s.name} added`); go('#/k/salon/' + s.id); });
+  },
+  aCustSearch: (f, fd) => { adminCust.q = String(fd.get('q') || '').trim(); adminCust.at = 0; adminCust.list = []; render(); },
+  adminAddSalon: async (f, fd) => {
+    const body = Object.fromEntries(['salonName', 'type', 'city', 'area', 'ownerName', 'password'].map(k => [k, String(fd.get(k) || '').trim()]));
+    body.ownerPhone = cleanPhone(fd.get('ownerPhone'));
+    if (!validPhone(body.ownerPhone)) return toast("Enter the owner's 10-digit mobile number");
+    const r = await api('/admin/salons', { method: 'POST', body });
+    f.reset(); adminData.at = 0; st.aTab = 'salons'; render();
+    openSheet(`<h2>${esc(r.salon.name)} added ✅</h2><p class="sub">Send the owner these details (by phone or WhatsApp):</p>
+      <div class="summary"><div class="ln"><span>Open</span><b>${esc(location.host)} → I own or work at a salon</b></div>
+      <div class="ln"><span>Mobile</span><b>+91 ${esc(body.ownerPhone)}</b></div><div class="ln"><span>First password</span><b>${esc(body.password)}</b></div>
+      <div class="ln"><span>Salon code for customers</span><b>${esc(r.salon.code)}</b></div></div>
+      <p class="hint">They choose their own password at first sign-in, then add the photo, address, hours, barbers and services.</p>
+      <button class="btn block" data-act="closeSheet">Done</button>`);
+  },
+  firstPassword: async (f, fd) => {
+    const pw = pwPair(fd); if (!pw) return;
+    const current = st.tempPw || String(fd.get('current') || '');
+    if (pw === current) return toast('Please choose a different password from the one Kyoo gave you');
+    await api('/me/password', { method: 'POST', body: { currentPassword: current, password: pw } });
+    st.tempPw = null; ui.user.mustChangePassword = false; saveUI();
+    toast('Password saved');
+    const dev = getDevice();
+    if (dev && dev.userId === ui.user.id) goStaffHome({ role: ui.role, isAdmin: ui.isAdmin }); else { go('#/o/setpin'); render(); }
   },
   emailStart: async (f, fd) => {
     eauth.email = String(fd.get('email') || '').trim();
@@ -2251,6 +2368,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   const t = e.target;
+  if (t.dataset.input === 'aQ') { st.aQ = t.value; const pos = t.selectionStart; render(); const n = document.querySelector('[data-input=aQ]'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }
   if (t.dataset.input === 'search') { st.search = t.value; const l = $('#salonList'); if (l) l.innerHTML = salonListHTML(); }
   if (t.name === 'phone') t.value = t.value.replace(/\D/g, '').slice(0, 10);
   if (t.dataset.wk) wk[t.dataset.wk] = t.value;
