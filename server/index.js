@@ -43,8 +43,8 @@ function clientIp(req) {
   return hops[hops.length - TRUST_PROXY] || hops[0] || direct;
 }
 const DELAY_NOTIFY_MIN = 10;
-const FINISH_REMIND_MIN = 20;     // service this long past its time with no Finish → remind barber & owner
-const RUN_CUTOFF_MIN = 45;        // this long past its time → assume it ended on time (stop delays, free the barber)
+const FINISH_REMIND_AT = [0, 10];  // reminders to barber & owner: when the service time ends, and 10 min after, if no Finish
+const RUN_CUTOFF_MIN = 15;        // this long past its time → assume it ended on time (stop delays, free the barber)
 /** Earliest Finish after Start: 10 min, or a third of the service if that's shorter. */
 const minFinishMin = duration => Math.min(10, Math.ceil(duration / 3));
 /** A running service whose Finish was clearly forgotten. */
@@ -792,10 +792,11 @@ function closeVisit(b, how) {
   const finishedAt = how === 'cutoff' ? startedAt + b.duration * 60e3 : how === 'nostart' ? now : now;
   db.prepare(`UPDATE bookings SET status = 'completed', started_at = ?, finished_at = ?, auto_closed = ? WHERE id = ?`).run(how === 'nostart' ? now : startedAt, finishedAt, how, b.id);
 }
-/** "Did you finish?" to the barber (and the owner) once a service is FINISH_REMIND_MIN past its time. */
-function remindFinish(b) {
+/** "Did you finish?" to the barber (and the owner): nth = 1 when its time ends, 2 ten minutes later. */
+function remindFinish(b, nth) {
   const title = 'Did you finish? ✂️';
-  const body = `${b.customer_name}'s service started at ${U.timeLabel(U.istAt(b.started_at).min)} and is ${FINISH_REMIND_MIN}+ min over. Tap Finish when done, so the next customers get the right time.`;
+  const body = nth === 1 ? `Time's up for ${b.customer_name} (${b.duration} min). Tap Finish when done, so the next customers get the right time.`
+    : `${b.customer_name}'s service is ${FINISH_REMIND_AT[1]} min over. Tap Finish when done. After ${RUN_CUTOFF_MIN} min over we count it as ended on time.`;
   const ids = new Set();
   const barberUser = db.prepare(`SELECT u.id FROM barbers br JOIN users u ON u.phone = br.phone WHERE br.id = ? AND br.phone IS NOT NULL AND br.phone != ''`).get(b.barber_id);
   if (barberUser) ids.add(barberUser.id);
@@ -803,9 +804,9 @@ function remindFinish(b) {
   if (owner?.owner_id) ids.add(owner.owner_id);
   for (const id of ids) {
     db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(U.newId('n'), id, b.id, 'finish', title, body, Date.now());
-    push.pushToUser(id, { title, body, tag: `finish-${b.id}`, url: '#/o/dashboard' });
+    push.pushToUser(id, { title, body, tag: `finish-${b.id}-${nth}`, url: '#/o/dashboard' });
   }
-  db.prepare('UPDATE bookings SET finish_reminded = 1 WHERE id = ?').run(b.id);
+  db.prepare('UPDATE bookings SET finish_reminded = ? WHERE id = ?').run(nth, b.id);
 }
 
 /* ---------------- barber time off ----------------
@@ -1247,8 +1248,13 @@ setInterval(() => {
     const today = U.istNow().date;
     const running = db.prepare(`SELECT DISTINCT salon_id, barber_id FROM bookings WHERE date = ? AND status = 'confirmed' AND started_at IS NOT NULL`).all(today);
     for (const r of running) recomputeDelays(r.salon_id, r.barber_id, today);
-    const forgotten = db.prepare(`SELECT * FROM bookings WHERE status = 'confirmed' AND started_at IS NOT NULL AND finish_reminded = 0 AND date = ? AND started_at + (duration + ?) * 60000 < ?`).all(today, FINISH_REMIND_MIN, Date.now());   // today only: never remind about old days
-    for (const b of forgotten) remindFinish(b);
+    // today only: never remind about old days. If both are due at once (server was down), only the second is sent.
+    const forgotten = db.prepare(`SELECT * FROM bookings WHERE status = 'confirmed' AND started_at IS NOT NULL AND finish_reminded < 2 AND date = ? AND started_at + duration * 60000 <= ?`).all(today, Date.now());
+    for (const b of forgotten) {
+      const over = (Date.now() - b.started_at) / 60e3 - b.duration;
+      const nth = over >= FINISH_REMIND_AT[1] ? 2 : 1;
+      if (nth > b.finish_reminded) remindFinish(b, nth);
+    }
   } catch (e) { console.error('Delay check failed:', e); }
 }, 60e3).unref();
 

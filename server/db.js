@@ -93,7 +93,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS time_off (
   id TEXT PRIMARY KEY, grp TEXT NOT NULL, salon_id TEXT NOT NULL, barber_id TEXT NOT NULL, date TEXT NOT NULL,
   start INTEGER NOT NULL, end INTEGER NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_by TEXT, created_at INTEGER NOT NULL)`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_time_off ON time_off(salon_id, date)');
-addColumn('bookings', 'finish_reminded', 'INTEGER NOT NULL DEFAULT 0');  // "did you finish?" sent to the barber
+addColumn('bookings', 'finish_reminded', 'INTEGER NOT NULL DEFAULT 0');  // "did you finish?" reminders sent so far (0, 1 at the end time, 2 ten min later)
 addColumn('bookings', 'auto_closed', 'TEXT');   // how a visit was closed without real Start/Finish taps: cutoff | next | nostart (left out of real times)
 addColumn('salons', 'gap_min', 'INTEGER NOT NULL DEFAULT 0');   // break the owner wants between bookings (0, 5 or 10 min)
 addColumn('salons', 'photo_v', 'INTEGER NOT NULL DEFAULT 0');
