@@ -2,7 +2,8 @@
 /*
  * TrimSlot API + static file server. Zero dependencies (Node 22.13+ for node:sqlite without flags).
  *   node server/index.js         → http://localhost:5173
- * Env: PORT, NODE_ENV, DATA_DIR, APP_SECRET, SEED_DEMO, TRUST_PROXY, SMS_PROVIDER, MSG91_* (see sms.js), VAPID_* (see push.js)
+ * Env: PORT, NODE_ENV, DATA_DIR, APP_SECRET, SEED_DEMO, TRUST_PROXY, SMS_PROVIDER, MSG91_* (see sms.js), VAPID_* (see push.js),
+ *      CUSTOMERS_OPEN, INVITE_BOOKING, HOLD_MINUTES, APP_URL, MAIL_PROVIDER, BREVO_API_KEY, MAIL_FROM, MAIL_FROM_NAME (see mail.js)
  */
 { // fail early with a clear message instead of a confusing crash inside node:sqlite
   const [maj, min] = process.versions.node.split('.').map(Number);
@@ -19,6 +20,7 @@ const { db, tx, getSecret, seedDemoIfEmpty } = require('./db');
 const { sendOtp, sendNotice, PROVIDER } = require('./sms');
 const U = require('./util');
 const push = require('./push');
+const mail = require('./mail');
 const { HttpError } = U;
 
 const PORT = Number(process.env.PORT) || 5173;
@@ -31,6 +33,16 @@ const SESSION_DAYS = 60;
    Default: closed in production, open while developing. */
 const CUSTOMERS_OPEN = process.env.CUSTOMERS_OPEN != null ? process.env.CUSTOMERS_OPEN === '1' : !PROD;
 const CUSTOMERS_CLOSED_MSG = 'Kyoo opens for customers soon. Salons are joining now.';
+/* Phase 1.5 – invite booking: each salon shares a private link (#/s/<token>) with its own customers. They sign in with
+   EMAIL (no SMS), give a mobile number for contact only, and send a booking REQUEST. The slot is held HOLD_MINUTES for
+   the salon to accept or reject; only accepted bookings are confirmed. Works while CUSTOMERS_OPEN is off. */
+const INVITE_BOOKING = process.env.INVITE_BOOKING !== '0' && process.env.INVITE_BOOKING !== 'false';
+const HOLD_MINUTES = Math.max(0.05, parseFloat(process.env.HOLD_MINUTES) || 30);   // decimals allowed for tests
+const MAX_REQUESTS = 2;                                   // open requests a customer may have at once
+const APP_URL = (process.env.APP_URL || `http://localhost:${Number(process.env.PORT) || 5173}`).replace(/\/+$/, '');
+const DEV_MAIL = mail.PROVIDER === 'console' && process.env.NODE_ENV !== 'production';   // show the email code in the app
+const EMAIL_TTL = 10 * 60e3, EMAIL_RESEND = 30e3, EMAIL_MAX_PER_HOUR = 5, EMAIL_MAX_ATTEMPTS = 5, EMAIL_IP_PER_HOUR = 30;
+const LINK_GONE_MSG = 'This link is no longer active. Please ask your salon for a new one.';
 const OTP_TTL = 5 * 60 * 1000, OTP_RESEND = 30 * 1000, OTP_MAX_PER_HOUR = 5, OTP_MAX_ATTEMPTS = 5;
 /* Behind Nginx/Caddy/Render/Railway every request comes from the proxy. TRUST_PROXY = how many proxies sit in front
    of the app (usually 1); the visitor's address is then read from X-Forwarded-For, counting from the right so a
@@ -90,9 +102,10 @@ const bookingOut = r => {
     duration: r.duration, total: r.total, date: r.date, start: r.start, status: r.status, cancelledBy: r.cancelled_by,
     source: r.source, startedAt: r.started_at, finishedAt: r.finished_at, delayMin: r.delay_min,
     createdAt: r.created_at, rated: !!r.rated, remindedAt: r.reminded_at || null,
+    holdUntil: r.hold_until || null, rejectReason: r.reject_reason || null,
   };
 };
-const userOut = u => ({ id: u.id, phone: u.phone, name: u.name,
+const userOut = u => ({ id: u.id, phone: u.phone || null, name: u.name, email: u.email || null, contactPhone: u.contact_phone || null,
   reminders: { dayBefore: u.remind_daybefore !== 0, rebookWeeks: u.rebook_weeks ?? 2 } });
 const REBOOK_CHOICES = [0, 2, 3, 4, 6];   // weeks; 0 = off
 const DELETED_NAME = 'Deleted user';
@@ -103,13 +116,15 @@ const BOOKING_SELECT = `SELECT b.*, s.name AS salon_name, EXISTS(SELECT 1 FROM r
 const getSalon = id => db.prepare('SELECT * FROM salons WHERE id = ?').get(id);
 const getBooking = id => db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(id);
 /** A mobile number's recent record: no-shows and bookings they cancelled themselves, last RISK_DAYS, all salons. */
-function customerRecord(phone, exceptBookingId = '') {
-  if (!phone) return { noShows: 0, cancels: 0, risky: false };
+function customerRecord(phone, exceptBookingId = '', emailUserId = null) {
+  if (!phone && !emailUserId) return { noShows: 0, cancels: 0, risky: false };
   const r = db.prepare(`SELECT SUM(status = 'noshow') AS noShows, SUM(status = 'cancelled' AND cancelled_by = 'customer') AS cancels
-    FROM bookings WHERE customer_phone = ? AND date >= ? AND id != ?`).get(phone, U.addDays(U.istNow().date, -RISK_DAYS), exceptBookingId);
+    FROM bookings WHERE ${emailUserId ? 'user_id = ?' : 'customer_phone = ?'} AND date >= ? AND id != ?`).get(emailUserId || phone, U.addDays(U.istNow().date, -RISK_DAYS), exceptBookingId);
   const noShows = r.noShows || 0, cancels = r.cancels || 0;
   return { noShows, cancels, risky: noShows >= RISK_NOSHOWS || cancels >= RISK_CANCELS };
 }
+/** Email customers (invite booking) give a contact number nobody verified: their record follows the account only. */
+const emailUserOf = b => (b.user_id && db.prepare('SELECT id FROM users WHERE id = ? AND email IS NOT NULL AND phone IS NULL').get(b.user_id)?.id) || null;
 const recordText = r => [r.noShows && `missed ${r.noShows} appointment${r.noShows > 1 ? 's' : ''}`, r.cancels && `cancelled ${r.cancels} booking${r.cancels > 1 ? 's' : ''}`].filter(Boolean).join(' and ');
 const isPast = b => { const n = U.istNow(); return b.date < n.date || (b.date === n.date && b.start + b.duration <= n.min); };
 
@@ -117,7 +132,7 @@ const isPast = b => { const n = U.istNow(); return b.date < n.date || (b.date ==
 function rolesOf(user) {
   const owned = db.prepare('SELECT id FROM salons WHERE owner_id = ?').get(user.id);
   if (owned) return { role: 'owner', salonId: owned.id, barberId: null };
-  const b = db.prepare('SELECT id, salon_id FROM barbers WHERE phone = ? AND deleted = 0 ORDER BY active DESC LIMIT 1').get(user.phone);
+  const b = user.phone && db.prepare('SELECT id, salon_id FROM barbers WHERE phone = ? AND deleted = 0 ORDER BY active DESC LIMIT 1').get(user.phone);
   if (b) return { role: 'barber', salonId: b.salon_id, barberId: b.id };
   return { role: null, salonId: null, barberId: null };
 }
@@ -129,8 +144,11 @@ function notify(b, kind, title, body, smsVars, url = '#/c/bookings') {
       .run(U.newId('n'), b.user_id, b.id, kind, title, body, Date.now());
     push.pushToUser(b.user_id, { title, body, tag: `${kind}-${b.id}`, url });
   }
+  const emailOnly = b.user_id && db.prepare('SELECT email FROM users WHERE id = ? AND email IS NOT NULL AND phone IS NULL').get(b.user_id);
+  if (emailOnly) { if (MAIL_KINDS.includes(kind)) mail.sendMailLater(emailOnly.email, title.replace(/\s*\p{Extended_Pictographic}/gu, ''), { title, lines: [body] }); return; }
   sendNotice(b.customer_phone, kind, body, smsVars);
 }
+const MAIL_KINDS = ['cancel', 'reminder', 'daybefore'];   // booking updates also emailed to email customers (no delay spam)
 
 /** Tell the barber (if they have a login) that a booking was added to / removed from their queue. */
 function notifyBarber(bookingId, exceptUserId, event = 'new') {
@@ -146,7 +164,7 @@ function notifyBarber(bookingId, exceptUserId, event = 'new') {
     ? ['cancel', 'Booking cancelled ❌', `${b.customer_name} cancelled ${services} · ${when}. That time is free again.`]
     : ['newbooking', b.source === 'walkin' ? 'Walk-in added to your queue 💈' : 'New booking 💈', `${b.customer_name} · ${services} · ${when} (${b.duration} min)`];
   if (event === 'new' && b.source === 'online') {
-    const rec = customerRecord(b.customer_phone, b.id);
+    const rec = customerRecord(b.customer_phone, b.id, emailUserOf(b));
     if (rec.risky) { kind = 'risk'; title = '⚠️ New booking – check this customer'; body += `. In the last ${RISK_DAYS} days this customer ${recordText(rec)}. Open your queue to keep or reject it.`; }
   }
   db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -198,7 +216,8 @@ function recomputeDelays(salonId, barberId, date) {
  * Every window is followed by the salon's break between bookings (gap).
  */
 function busyWindow(b, gap, n = U.istNow()) {
-  if (b.status === 'cancelled' || b.status === 'noshow') return null;
+  if (b.status === 'cancelled' || b.status === 'noshow' || b.status === 'rejected' || b.status === 'expired') return null;
+  if (b.status === 'requested' && !(b.hold_until > Date.now())) return null;     // an unanswered request holds its slot only until hold_until
   const today = b.date === n.date;
   if (today && b.status === 'completed' && b.started_at && b.finished_at) {
     const s = U.istAt(b.started_at).min, e = Math.max(s, U.istAt(b.finished_at).min);
@@ -214,7 +233,7 @@ function busyWindow(b, gap, n = U.istNow()) {
 }
 /** Busy windows of a salon's barbers on a date: [{ barberId, start, end }]. */
 function busyWindows(salonId, date, n = U.istNow(), gap = getSalon(salonId)?.gap_min || 0) {
-  return db.prepare('SELECT barber_id, date, start, duration, status, started_at, finished_at, delay_min FROM bookings WHERE salon_id = ? AND date = ?').all(salonId, date)
+  return db.prepare('SELECT barber_id, date, start, duration, status, started_at, finished_at, delay_min, hold_until FROM bookings WHERE salon_id = ? AND date = ?').all(salonId, date)
     .map(b => { const w = busyWindow(b, gap, n); return w && { barberId: b.barber_id, ...w }; }).filter(Boolean)
     .concat(db.prepare('SELECT barber_id, start, end FROM time_off WHERE salon_id = ? AND date = ?').all(salonId, date).map(t => ({ barberId: t.barber_id, start: t.start, end: t.end, off: true })));
 }
@@ -285,7 +304,7 @@ function route(method, pattern, opts, handler) {
 }
 
 /* ---- config & auth ---- */
-route('GET', '/api/config', () => ({ devOtp: DEV_OTP, demoPhone: DEV_OTP ? '9000000001' : null, vapidKey: push.publicKey, customersOpen: CUSTOMERS_OPEN }));
+route('GET', '/api/config', () => ({ devOtp: DEV_OTP, demoPhone: DEV_OTP ? '9000000001' : null, vapidKey: push.publicKey, customersOpen: CUSTOMERS_OPEN, inviteBooking: INVITE_BOOKING, holdMinutes: HOLD_MINUTES }));
 
 const ipHits = new Map();
 route('POST', '/api/auth/otp', async ctx => {
@@ -342,12 +361,87 @@ function signIn(phone, name) {
     } else if (!user.name && name) {
       db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, user.id); user.name = name;
     }
-    const token = crypto.randomBytes(32).toString('base64url');
-    db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
-      .run(U.sha256(token), user.id, Date.now(), Date.now() + SESSION_DAYS * 864e5);
-    return { token, user: userOut(user), ...rolesOf(user), isAdmin: isAdmin(user) };
+    return startSession(user);
   });
 }
+/** New session for a user (call inside a transaction). */
+function startSession(user) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
+    .run(U.sha256(token), user.id, Date.now(), Date.now() + SESSION_DAYS * 864e5);
+  return { token, user: userOut(user), ...rolesOf(user), isAdmin: isAdmin(user) };
+}
+
+/* ---------------- Email sign-in (invite booking customers, no SMS) ----------------
+   A 6-digit code by email, hashed like the SMS OTPs. 10 min, 5 tries, a new code after 30 s, 5 an hour per email,
+   30 an hour per IP. The name and a mobile number are required; the number is contact information only. */
+const emailIpHits = new Map();
+function emailOf(v) {
+  const e = String(v ?? '').trim().toLowerCase();
+  if (e.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)) throw new HttpError(400, 'Please enter a valid email address');
+  return e;
+}
+const emailAuthOpen = () => INVITE_BOOKING || CUSTOMERS_OPEN;
+route('POST', '/api/auth/email/start', async ctx => {
+  if (!emailAuthOpen()) throw new HttpError(403, CUSTOMERS_CLOSED_MSG);
+  const email = emailOf(ctx.body.email);
+  const now = Date.now();
+  const ip = emailIpHits.get(ctx.ip) || { start: now, n: 0 };
+  if (now - ip.start > 3600e3) { ip.start = now; ip.n = 0; }
+  if (++ip.n > EMAIL_IP_PER_HOUR) throw new HttpError(429, 'Too many requests. Please try again later.');
+  emailIpHits.set(ctx.ip, ip);
+  const row = db.prepare('SELECT * FROM email_codes WHERE email = ?').get(email);
+  if (row && now - row.sent_at < EMAIL_RESEND) throw new HttpError(429, `Please wait ${Math.ceil((EMAIL_RESEND - (now - row.sent_at)) / 1000)}s before asking for another code`);
+  let windowStart = now, windowCount = 1;
+  if (row && now - row.window_start < 3600e3) {
+    if (row.window_count >= EMAIL_MAX_PER_HOUR) throw new HttpError(429, 'Too many codes asked for this email. Please try again in an hour.');
+    windowStart = row.window_start; windowCount = row.window_count + 1;
+  }
+  const code = String(crypto.randomInt(100000, 1000000));
+  try {
+    await mail.sendMail(email, `Your Kyoo code: ${code}`, { title: 'Your sign-in code', lines: [
+      { html: `<span style="font-size:28px;font-weight:800;letter-spacing:6px">${code}</span>`, text: code },
+      'Enter this code in Kyoo to sign in. It works for 10 minutes.',
+      'Didn’t ask for it? You can ignore this email.'] }, { secret: code });
+  } catch (e) { console.error('Email code send failed:', e.message); throw new HttpError(502, 'Could not send the email. Please check the address and try again.'); }
+  db.prepare(`INSERT INTO email_codes (email, code_hash, expires_at, attempts, sent_at, window_start, window_count) VALUES (?, ?, ?, 0, ?, ?, ?)
+              ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0,
+              sent_at = excluded.sent_at, window_start = excluded.window_start, window_count = excluded.window_count`)
+    .run(email, U.sha256(`email:${email}:${code}:${SECRET}`), now + EMAIL_TTL, now, windowStart, windowCount);
+  return { ok: true, resendIn: EMAIL_RESEND / 1000, ...(DEV_MAIL ? { devCode: code } : {}) };
+});
+route('POST', '/api/auth/email/verify', ctx => {
+  if (!emailAuthOpen()) throw new HttpError(403, CUSTOMERS_CLOSED_MSG);
+  const email = emailOf(ctx.body.email);
+  const code = String(ctx.body.code || '').trim();
+  if (!/^\d{6}$/.test(code)) throw new HttpError(400, 'Enter the 6-digit code from the email');
+  const name = str(ctx.body.name, { field: 'your name', min: 2, max: 40 });
+  const contact = phoneOf(ctx.body.phone, 'your 10-digit mobile number');
+  const row = db.prepare('SELECT * FROM email_codes WHERE email = ?').get(email);
+  if (!row) throw new HttpError(400, 'Please ask for a code first');
+  if (Date.now() > row.expires_at) throw new HttpError(400, 'This code has expired. Please ask for a new one.');
+  if (row.attempts >= EMAIL_MAX_ATTEMPTS) throw new HttpError(429, 'Too many wrong codes. Please ask for a new one.');
+  const ok = crypto.timingSafeEqual(Buffer.from(row.code_hash), Buffer.from(U.sha256(`email:${email}:${code}:${SECRET}`)));
+  if (!ok) {
+    db.prepare('UPDATE email_codes SET attempts = attempts + 1 WHERE email = ?').run(email);
+    const left = EMAIL_MAX_ATTEMPTS - row.attempts - 1;
+    throw new HttpError(400, left > 0 ? `Wrong code. ${left} tr${left === 1 ? 'y' : 'ies'} left.` : 'Too many wrong codes. Please ask for a new one.');
+  }
+  return tx(() => {
+    db.prepare('DELETE FROM email_codes WHERE email = ?').run(email);
+    // found by EMAIL only – the mobile number never finds, joins or signs in to another account
+    let user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    if (!user) {
+      const id = U.newId('u');
+      db.prepare('INSERT INTO users (id, phone, email, contact_phone, name, created_at) VALUES (?, NULL, ?, ?, ?, ?)').run(id, email, contact, name, Date.now());
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+    } else {
+      db.prepare('UPDATE users SET name = ?, contact_phone = ? WHERE id = ?').run(name, contact, user.id);
+      Object.assign(user, { name, contact_phone: contact });
+    }
+    return startSession(user);
+  });
+});
 
 /* Test mode only (dev OTP on, never in production): one-tap demo logins that skip the OTP and its limits
    (30 s between codes, 5 an hour), which the demo buttons kept hitting. */
@@ -521,7 +615,7 @@ route('DELETE', '/api/me', { auth: true }, ctx => {
     throw new HttpError(400, 'You own a salon on Kyoo. Please contact Kyoo support to close it or hand it over first, then delete your account.');
   }
   const n = U.istNow();
-  const upcoming = db.prepare(`SELECT id, salon_id, barber_id, date FROM bookings WHERE (user_id = ? OR customer_phone = ?) AND status = 'confirmed' AND started_at IS NULL
+  const upcoming = db.prepare(`SELECT id, salon_id, barber_id, date FROM bookings WHERE (user_id = ? OR customer_phone = ?) AND status IN ('confirmed', 'requested') AND started_at IS NULL
     AND (date > ? OR (date = ? AND start + duration > ?))`).all(u.id, u.phone, n.date, n.date, n.min);
   tx(() => {
     for (const b of upcoming) {
@@ -533,7 +627,8 @@ route('DELETE', '/api/me', { auth: true }, ctx => {
     db.prepare('DELETE FROM notifications WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
-    db.prepare('DELETE FROM otps WHERE phone = ?').run(u.phone);
+    if (u.phone) db.prepare('DELETE FROM otps WHERE phone = ?').run(u.phone);
+    if (u.email) db.prepare('DELETE FROM email_codes WHERE email = ?').run(u.email);
     db.prepare('DELETE FROM devices WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
   });
@@ -543,6 +638,10 @@ route('DELETE', '/api/me', { auth: true }, ctx => {
 route('PATCH', '/api/me', { auth: true }, ctx => {
   const b = ctx.body, u = ctx.user;
   if (b.name !== undefined) u.name = str(b.name, { field: 'your name', min: 2, max: 40 });
+  if (b.contactPhone !== undefined && u.email) {
+    u.contact_phone = phoneOf(b.contactPhone, 'your 10-digit mobile number');
+    db.prepare('UPDATE users SET contact_phone = ? WHERE id = ?').run(u.contact_phone, u.id);
+  }
   if (b.dayBefore !== undefined) u.remind_daybefore = b.dayBefore ? 1 : 0;
   if (b.rebookWeeks !== undefined) {
     const w = Number(b.rebookWeeks);
@@ -559,12 +658,12 @@ function windowStats(days) {
   const n = U.istNow(); const from = U.addDays(n.date, -(days - 1));
   const q = (sql, ...a) => db.prepare(sql).get(...a).n;
   const inWin = 'date >= ? AND date <= ?';
-  const online = q(`SELECT COUNT(*) n FROM bookings WHERE source = 'online' AND ${inWin}`, from, n.date);
+  const online = q(`SELECT COUNT(*) n FROM bookings WHERE source = 'online' AND status NOT IN ('requested', 'rejected', 'expired') AND ${inWin}`, from, n.date);
   const walkins = q(`SELECT COUNT(*) n FROM bookings WHERE source = 'walkin' AND ${inWin}`, from, n.date);
   const cancelled = q(`SELECT COUNT(*) n FROM bookings WHERE status = 'cancelled' AND ${inWin}`, from, n.date);
   const noshows = q(`SELECT COUNT(*) n FROM bookings WHERE status = 'noshow' AND ${inWin}`, from, n.date);
   // no-show rate = no-shows ÷ online bookings that were due (not cancelled, start already passed)
-  const due = q(`SELECT COUNT(*) n FROM bookings WHERE source = 'online' AND status != 'cancelled' AND ${inWin} AND (date < ? OR start <= ?)`, from, n.date, n.date, n.min);
+  const due = q(`SELECT COUNT(*) n FROM bookings WHERE source = 'online' AND status NOT IN ('cancelled', 'requested', 'rejected', 'expired') AND ${inWin} AND (date < ? OR start <= ?)`, from, n.date, n.date, n.min);
   const onlineNoshows = q(`SELECT COUNT(*) n FROM bookings WHERE source = 'online' AND status = 'noshow' AND ${inWin}`, from, n.date);
   const since = Date.now() - days * 864e5;
   return {
@@ -624,6 +723,10 @@ route('POST', '/api/notifications/read', { auth: true }, ctx => { db.prepare('UP
 route('GET', '/api/bootstrap', () => {
   const n = U.istNow();
   const svcMap = barberServiceMap();
+  // Phase 1 / 1.5: no public salon list – invite-link customers load their one salon through /api/invite/:token
+  if (!CUSTOMERS_OPEN) return { now: n, salons: [], barbers: [], services: [], busy: [],
+    ratings: db.prepare('SELECT id, salon_id, barber_id, customer_name, stars, comment, at FROM ratings ORDER BY at DESC LIMIT 2000').all()
+      .map(r => ({ id: r.id, salonId: r.salon_id, barberId: r.barber_id, customerName: publicName(r.customer_name), stars: r.stars, comment: r.comment, at: r.at })) };
   return {
     now: n,
     // only salons TrimSlot has approved are public (the owner loads their own through /api/staff/team)
@@ -635,11 +738,42 @@ route('GET', '/api/bootstrap', () => {
     // occupied time only – no customer details
     // real busy windows (follow delays and early finishes, include each salon's break)
     busy: (() => { const gaps = Object.fromEntries(db.prepare('SELECT id, gap_min FROM salons').all().map(s => [s.id, s.gap_min || 0]));
-      return db.prepare(`SELECT salon_id, barber_id, date, start, duration, status, started_at, finished_at, delay_min FROM bookings WHERE status NOT IN ('cancelled', 'noshow') AND date >= ? AND date <= ?`)
+      return db.prepare(`SELECT salon_id, barber_id, date, start, duration, status, started_at, finished_at, delay_min, hold_until FROM bookings WHERE status NOT IN ('cancelled', 'noshow', 'rejected', 'expired') AND date >= ? AND date <= ?`)
         .all(n.date, U.addDays(n.date, U.BOOK_DAYS)).map(b => { const w = busyWindow(b, gaps[b.salon_id] || 0, n); return w && { salonId: b.salon_id, barberId: b.barber_id, date: b.date, start: w.start, end: w.end }; }).filter(Boolean)
         .concat(db.prepare('SELECT salon_id, barber_id, date, start, end FROM time_off WHERE date >= ? AND date <= ?').all(n.date, U.addDays(n.date, U.BOOK_DAYS))
           .map(t => ({ salonId: t.salon_id, barberId: t.barber_id, date: t.date, start: t.start, end: t.end }))); })(),
   };
+});
+
+/* ---- invite link: one salon's booking page, nothing else ---- */
+const newInviteToken = () => crypto.randomBytes(12).toString('base64url');
+function inviteSalon(token) {
+  if (!INVITE_BOOKING) throw new HttpError(404, LINK_GONE_MSG);
+  const t = String(token || '');
+  const s = t.length >= 12 && db.prepare('SELECT * FROM salons WHERE invite_token = ?').get(t);
+  if (!s) throw new HttpError(404, LINK_GONE_MSG);
+  return s;
+}
+route('GET', '/api/invite/:token', ctx => {
+  const s = inviteSalon(ctx.params.token);
+  const n = U.istNow();
+  if (!s.approved) return { now: n, notOpen: true, salon: { id: s.id, name: s.name, city: s.city, area: s.area } };
+  const svcMap = barberServiceMap();
+  return {
+    now: n, salon: salonOut(s),
+    barbers: db.prepare(`SELECT ${BARBER_COLS} FROM barbers WHERE deleted = 0 AND salon_id = ?`).all(s.id).map(r => barberOut(r, svcMap)),
+    services: db.prepare('SELECT * FROM services WHERE deleted = 0 AND salon_id = ? ORDER BY rowid').all(s.id).map(serviceOut),
+    ratings: db.prepare('SELECT id, salon_id, barber_id, customer_name, stars, comment, at FROM ratings WHERE salon_id = ? ORDER BY at DESC LIMIT 200').all(s.id)
+      .map(r => ({ id: r.id, salonId: r.salon_id, barberId: r.barber_id, customerName: publicName(r.customer_name), stars: r.stars, comment: r.comment, at: r.at })),
+    busy: Array.from({ length: U.BOOK_DAYS }, (_, i) => U.addDays(n.date, i))
+      .flatMap(date => busyWindows(s.id, date, n).map(w => ({ salonId: s.id, barberId: w.barberId, date, start: w.start, end: w.end }))),
+  };
+});
+/** Owner: make a new link (the old one stops working). */
+route('POST', '/api/owner/salon/invite', { owner: true }, ctx => {
+  const token = newInviteToken();
+  db.prepare('UPDATE salons SET invite_token = ? WHERE id = ?').run(token, ctx.salon.id);
+  return { inviteToken: token };
 });
 
 route('GET', '/api/photos/:id', ctx => {
@@ -654,11 +788,21 @@ route('GET', '/api/my/bookings', { auth: true }, ctx => ({
 }));
 
 route('POST', '/api/bookings', { auth: true }, ctx => {
-  if (!CUSTOMERS_OPEN) throw new HttpError(403, CUSTOMERS_CLOSED_MSG);
   const b = ctx.body;
-  const salon = getSalon(String(b.salonId || ''));
-  if (!salon) throw new HttpError(404, 'Salon not found');
-  if (!salon.approved) throw new HttpError(404, 'Salon not found');
+  // through a salon's invite link → a request the salon accepts or rejects; otherwise the public flow (Phase 2)
+  const viaInvite = b.inviteToken != null && b.inviteToken !== '';
+  let salon;
+  if (viaInvite) {
+    salon = inviteSalon(b.inviteToken);
+    if (salon.id !== String(b.salonId || salon.id)) throw new HttpError(403, LINK_GONE_MSG);
+    if (!salon.approved) throw new HttpError(400, 'This salon isn’t open for bookings yet.');
+  } else {
+    if (!CUSTOMERS_OPEN) throw new HttpError(403, CUSTOMERS_CLOSED_MSG);
+    salon = getSalon(String(b.salonId || ''));
+    if (!salon || !salon.approved) throw new HttpError(404, 'Salon not found');
+  }
+  const contact = ctx.user.phone || ctx.user.contact_phone;
+  if (!contact) throw new HttpError(400, 'Please add your mobile number in your details first, so the salon can reach you.');
   if (!salon.accepting) throw new HttpError(400, 'This salon is not taking online bookings right now');
   const svcs = salonServices(salon.id, b.serviceIds);
   const duration = svcs.reduce((a, s) => a + s.duration, 0);
@@ -678,6 +822,12 @@ route('POST', '/api/bookings', { auth: true }, ctx => {
     const upcoming = db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE user_id = ? AND status = 'confirmed' AND started_at IS NULL
       AND (date > ? OR (date = ? AND start + duration > ?))`).get(ctx.user.id, now.date, now.date, now.min).n;
     if (upcoming >= MAX_UPCOMING) throw new HttpError(409, `You already have ${MAX_UPCOMING} upcoming bookings. Please finish or cancel one first.`);
+    if (viaInvite) {
+      const open = db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE user_id = ? AND status = 'requested' AND hold_until > ?").get(ctx.user.id, Date.now()).n;
+      if (open >= MAX_REQUESTS) throw new HttpError(409, `You already have ${MAX_REQUESTS} requests waiting for an answer. Please wait for the salon, or cancel one.`);
+      const sameDay = db.prepare("SELECT 1 FROM bookings WHERE user_id = ? AND salon_id = ? AND date = ? AND (status = 'confirmed' OR (status = 'requested' AND hold_until > ?))").get(ctx.user.id, salon.id, date, Date.now());
+      if (sameDay) throw new HttpError(409, 'You already have a booking or request at this salon on that day. Cancel it first to pick another time.');
+    }
     const barberId = String(b.barberId || 'any');
     const barbers = eligibleBarbers(salon.id, svcs.map(s => s.id)).filter(x => barberId === 'any' || x.id === barberId);
     if (!barbers.length) throw new HttpError(400, barberId === 'any' ? 'No stylist offers all of these services together. Try booking them separately.' : 'This stylist does not offer all the selected services. Please choose another.');
@@ -686,27 +836,99 @@ route('POST', '/api/bookings', { auth: true }, ctx => {
     const free = barbers.filter(br => !busy.some(w => w.barberId === br.id && clashW(w)));
     if (!free.length) throw new HttpError(409, 'Sorry, that time is no longer free. Please pick another time.');
     const clash = overlaps(start, duration);
-    const mine = db.prepare(`SELECT start, duration FROM bookings WHERE user_id = ? AND date = ? AND status = 'confirmed'`).all(ctx.user.id, date);
+    const mine = db.prepare(`SELECT start, duration FROM bookings WHERE user_id = ? AND date = ? AND (status = 'confirmed' OR (status = 'requested' AND hold_until > ?))`).all(ctx.user.id, date, Date.now());
     if (mine.some(clash)) throw new HttpError(409, 'You already have a booking at this time.');
     const load = id => busy.filter(x => x.barberId === id).length;
     const barber = free.sort((a, c) => load(a.id) - load(c.id))[0];
 
     const id = U.newId('k');
     const snapshot = svcs.map(s => ({ id: s.id, name: s.name, price: s.price, duration: s.duration }));
-    db.prepare(`INSERT INTO bookings (id, code, salon_id, barber_id, barber_name, user_id, customer_name, customer_phone, services, duration, total, date, start, status, source, created_by, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', 'online', ?, ?)`)
-      .run(id, U.bookingCode(), salon.id, barber.id, barber.name, ctx.user.id, name, ctx.user.phone, JSON.stringify(snapshot), duration, total, date, start, ctx.user.id, Date.now());
+    // a request holds the slot HOLD_MINUTES (never past the slot's start); the first request in wins – this runs in one transaction
+    const holdUntil = viaInvite ? Math.min(Date.now() + HOLD_MINUTES * 60e3, slotStartMs(date, start)) : null;
+    db.prepare(`INSERT INTO bookings (id, code, salon_id, barber_id, barber_name, user_id, customer_name, customer_phone, services, duration, total, date, start, status, source, created_by, created_at, hold_until)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?)`)
+      .run(id, U.bookingCode(), salon.id, barber.id, barber.name, ctx.user.id, name, contact, JSON.stringify(snapshot), duration, total, date, start, viaInvite ? 'requested' : 'confirmed', ctx.user.id, Date.now(), holdUntil);
     if (!ctx.user.name) db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, ctx.user.id);
-    recomputeDelays(salon.id, barber.id, date);
+    if (!viaInvite) recomputeDelays(salon.id, barber.id, date);
     return { booking: bookingOut(getBooking(id)) };
   });
-  notifyBarber(out.booking.id, ctx.user.id);
+  if (viaInvite) { notifyStaffRequest(out.booking.id); bookingEmail(out.booking.id, 'received'); }
+  else notifyBarber(out.booking.id, ctx.user.id);
   return out;
 });
+
+/** ms timestamp of a slot (IST date + minutes of the day). */
+const slotStartMs = (date, min) => { const [y, m, d] = date.split('-').map(Number); return Date.UTC(y, m - 1, d, 0, min) - 330 * 60e3; };
+const dayText = date => { const t = U.istNow().date; return date === t ? 'today' : date === U.addDays(t, 1) ? 'tomorrow'
+  : new Date(date + 'T00:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }); };
+
+/** New request → the chosen barber (if they have a login) and the owner: push + in-app. */
+function notifyStaffRequest(bookingId) {
+  const b = getBooking(bookingId);
+  const ids = new Set();
+  const barberUser = db.prepare(`SELECT u.id FROM barbers br JOIN users u ON u.phone = br.phone WHERE br.id = ? AND br.phone IS NOT NULL AND br.phone != ''`).get(b.barber_id);
+  if (barberUser) ids.add(barberUser.id);
+  const owner = db.prepare('SELECT owner_id FROM salons WHERE id = ?').get(b.salon_id);
+  if (owner?.owner_id) ids.add(owner.owner_id);
+  const title = 'New booking request ⏳';
+  const services = JSON.parse(b.services).map(v => v.name).join(', ');
+  const mins = Math.max(1, Math.round((b.hold_until - Date.now()) / 60e3));
+  const body = `${b.customer_name} · ${services} · ${dayText(b.date)}, ${U.timeLabel(b.start)} with ${b.barber_name}. Accept or reject within ${mins} min.`;
+  for (const id of ids) {
+    db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(U.newId('n'), id, b.id, 'request', title, body, Date.now());
+    push.pushToUser(id, { title, body, tag: `request-${b.id}`, url: '#/o/dashboard' });
+  }
+}
+/** Emails about a request: received / confirmed / rejected / expired (email customers only). */
+function bookingEmail(bookingId, kind) {
+  const b = getBooking(bookingId);
+  const u = b?.user_id && db.prepare('SELECT email FROM users WHERE id = ?').get(b.user_id);
+  if (!u?.email) return;
+  const s = getSalon(b.salon_id);
+  const when = `${dayText(b.date)}, ${U.timeLabel(b.start)}`;
+  const services = JSON.parse(b.services).map(v => v.name).join(', ');
+  const link = { label: 'Open your booking', url: `${APP_URL}/#/s/${s.invite_token}/mine` };
+  const t = {
+    received: [`Request sent to ${s.name}`, { title: 'We sent your request', lines: [
+      `${s.name} will confirm your ${services} on ${when} within ${Math.round(HOLD_MINUTES)} minutes.`,
+      'The time is held for you until then. We will email you their answer.'], button: link }],
+    confirmed: [`Confirmed: ${s.name}, ${when}`, { title: 'Your booking is confirmed ✅', lines: [
+      { html: `<b>${mail.escHtml(s.name)}</b><br>${mail.escHtml(s.address)}, ${mail.escHtml(s.city)}`, text: `${s.name}\n${s.address}, ${s.city}` },
+      `When: ${when}`, `Service: ${services} (${b.duration} min, pay ${'₹' + b.total} at the salon)`, `Barber: ${b.barber_name}`, `Booking code: ${b.code}`,
+      { html: `<a href="https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}">Open in Google Maps</a>`, text: `Map: https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}` },
+      'Can’t come? Please cancel in Kyoo so someone else can take the time.'], button: link }],
+    rejected: [`${s.name} couldn’t take your booking`, { title: 'Sorry, that time isn’t available', lines: [
+      `${s.name} couldn’t accept your ${services} on ${when}${b.reject_reason ? ` (${b.reject_reason})` : ''}.`, 'Please pick another time.'], button: { label: 'Book another time', url: `${APP_URL}/#/s/${s.invite_token}` } }],
+    expired: [`No answer yet from ${s.name}`, { title: 'Your request ran out of time', lines: [
+      `${s.name} didn’t answer your request for ${when} in time, so it was released.`, 'You can send a new request, or call the salon.'], button: { label: 'Book again', url: `${APP_URL}/#/s/${s.invite_token}` } }],
+  }[kind];
+  if (t) mail.sendMailLater(u.email, t[0], t[1]);
+}
+/** In-app + push to the customer about their request. */
+function tellCustomer(b, kind, title, body) {
+  if (!b.user_id) return;
+  db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(U.newId('n'), b.user_id, b.id, kind, title, body, Date.now());
+  const s = getSalon(b.salon_id);
+  push.pushToUser(b.user_id, { title, body, tag: `${kind}-${b.id}`, url: `#/s/${s.invite_token}/mine` });
+}
+/** Unanswered requests whose hold has run out → 'expired' (slot free again). Runs every minute and at start-up. */
+function expireRequests() {
+  const due = db.prepare(`${BOOKING_SELECT} WHERE b.status = 'requested' AND b.hold_until <= ?`).all(Date.now());
+  for (const b of due) {
+    if (!db.prepare("UPDATE bookings SET status = 'expired' WHERE id = ? AND status = 'requested'").run(b.id).changes) continue;
+    tellCustomer(b, 'expired', 'Request ran out of time', `${b.salon_name} didn't answer your request for ${dayText(b.date)}, ${U.timeLabel(b.start)} in time. You can send a new one.`);
+    bookingEmail(b.id, 'expired');
+  }
+  return due.length;
+}
 
 route('POST', '/api/bookings/:id/cancel', { auth: true }, ctx => {
   const b = getBooking(ctx.params.id);
   if (!b || b.user_id !== ctx.user.id) throw new HttpError(404, 'Booking not found');
+  if (b.status === 'requested') {      // withdrawing a request doesn't count as a cancellation on the customer's record
+    db.prepare(`UPDATE bookings SET status = 'cancelled', cancelled_by = 'request' WHERE id = ? AND status = 'requested'`).run(b.id);
+    return { booking: bookingOut(getBooking(b.id)) };
+  }
   if (b.status !== 'confirmed' || b.started_at || isPast(b)) throw new HttpError(400, 'This booking can no longer be cancelled');
   db.prepare(`UPDATE bookings SET status = 'cancelled', cancelled_by = 'customer' WHERE id = ?`).run(b.id);
   recomputeDelays(b.salon_id, b.barber_id, b.date);
@@ -737,10 +959,19 @@ route('GET', '/api/staff/bookings', { staff: true }, ctx => {
     ? db.prepare(`${BOOKING_SELECT} WHERE b.salon_id = ? AND b.barber_id = ? AND b.date >= ? ORDER BY b.date, b.start LIMIT 3000`).all(ctx.salon.id, ctx.barberId, from)
     : db.prepare(`${BOOKING_SELECT} WHERE b.salon_id = ? AND b.date >= ? ORDER BY b.date, b.start LIMIT 5000`).all(ctx.salon.id, from);
   const since = U.addDays(U.istNow().date, -RISK_DAYS);
-  const rec = new Map(db.prepare(`SELECT customer_phone, SUM(status = 'noshow') AS ns, SUM(status = 'cancelled' AND cancelled_by = 'customer') AS cx
-    FROM bookings WHERE date >= ? AND customer_phone != '' GROUP BY customer_phone`).all(since).map(r => [r.customer_phone, r]));
+  // email customers' contact numbers aren't verified: their record is kept per account, never merged by number
+  const emailUsers = new Set(db.prepare('SELECT id FROM users WHERE email IS NOT NULL AND phone IS NULL').all().map(u => u.id));
+  const keyOf = r => (r.user_id && emailUsers.has(r.user_id) ? 'u:' + r.user_id : r.customer_phone);
+  const rec = new Map();
+  for (const r of db.prepare(`SELECT user_id, customer_phone, status, cancelled_by FROM bookings WHERE date >= ? AND (customer_phone != '' OR user_id IS NOT NULL)`).all(since)) {
+    const k = keyOf(r); if (!k) continue;
+    const x = rec.get(k) || { ns: 0, cx: 0 };
+    if (r.status === 'noshow') x.ns++;
+    if (r.status === 'cancelled' && r.cancelled_by === 'customer') x.cx++;
+    rec.set(k, x);
+  }
   return { bookings: rows.map(r => {
-    const x = rec.get(r.customer_phone) || { ns: 0, cx: 0 };
+    const x = rec.get(keyOf(r)) || { ns: 0, cx: 0 };
     // a booking's own cancellation doesn't count against it
     const cx = x.cx - (r.status === 'cancelled' && r.cancelled_by === 'customer' ? 1 : 0), ns = x.ns - (r.status === 'noshow' ? 1 : 0);
     return { ...bookingOut(r), customerNoShows: ns, customerCancels: cx, risky: r.source === 'online' && (ns >= RISK_NOSHOWS || cx >= RISK_CANCELS) };
@@ -751,7 +982,7 @@ route('GET', '/api/staff/team', { staff: true }, ctx => {
   return {
     timing: ctx.barberId ? undefined : serviceTiming(ctx.salon.id),
     timeOff: timeOffList(ctx),
-    salon: salonOut(ctx.salon),
+    salon: { ...salonOut(ctx.salon), ...(ctx.barberId ? {} : { inviteToken: ctx.salon.invite_token }) },   // the private link: owner only
     services: db.prepare('SELECT * FROM services WHERE salon_id = ? AND deleted = 0 ORDER BY rowid').all(ctx.salon.id).map(serviceOut),
     barbers: db.prepare(`SELECT ${BARBER_COLS} FROM barbers WHERE salon_id = ? AND deleted = 0`).all(ctx.salon.id).map(r => barberOut(r, svcMap, !ctx.barberId)),
   };
@@ -857,7 +1088,7 @@ route('POST', '/api/staff/time-off', { staff: true }, ctx => {
   // bookings already in that time: warn first, the owner / barber decides (force) and tells the customers
   const clashes = [];
   for (const d of dates) for (const [s, e] of parts) {
-    for (const k of db.prepare(`SELECT id, date, start, duration, customer_name FROM bookings WHERE barber_id = ? AND date = ? AND status = 'confirmed' AND started_at IS NULL AND start < ? AND start + duration > ?`).all(barber.id, d, e, s))
+    for (const k of db.prepare(`SELECT id, date, start, duration, customer_name FROM bookings WHERE barber_id = ? AND date = ? AND (status = 'confirmed' OR (status = 'requested' AND hold_until > ?)) AND started_at IS NULL AND start < ? AND start + duration > ?`).all(barber.id, d, Date.now(), e, s))
       if (!clashes.some(x => x.id === k.id)) clashes.push(k);
   }
   if (clashes.length && !b.force) {
@@ -907,6 +1138,27 @@ route('POST', '/api/staff/bookings/:id/finish', { staff: true }, ctx => {
   recomputeDelays(b.salon_id, b.barber_id, b.date);
   return { booking: bookingOut(getBooking(b.id)) };
 });
+/** Accept or reject a booking request (owner, or the barber it was made with). */
+route('POST', '/api/staff/bookings/:id/accept', { staff: true }, ctx => {
+  const b = staffBooking(ctx);
+  if (b.status !== 'requested') throw new HttpError(400, b.status === 'expired' ? 'This request has run out of time.' : 'This request was already answered.');
+  if (!(b.hold_until > Date.now())) { expireRequests(); throw new HttpError(400, 'This request has run out of time.'); }
+  db.prepare("UPDATE bookings SET status = 'confirmed', hold_until = NULL WHERE id = ? AND status = 'requested'").run(b.id);
+  recomputeDelays(b.salon_id, b.barber_id, b.date);
+  tellCustomer(b, 'confirmed', 'Booking confirmed ✅', `${b.salon_name} confirmed your ${dayText(b.date)}, ${U.timeLabel(b.start)} booking with ${b.barber_name}. Code ${b.code}.`);
+  bookingEmail(b.id, 'confirmed');
+  return { booking: bookingOut(getBooking(b.id)) };
+});
+route('POST', '/api/staff/bookings/:id/reject', { staff: true }, ctx => {
+  const b = staffBooking(ctx);
+  if (b.status !== 'requested') throw new HttpError(400, b.status === 'expired' ? 'This request has run out of time.' : 'This request was already answered.');
+  const reason = str(ctx.body.reason, { field: 'reason', max: 120, required: false });
+  db.prepare("UPDATE bookings SET status = 'rejected', reject_reason = ?, hold_until = NULL WHERE id = ? AND status = 'requested'").run(reason || null, b.id);
+  tellCustomer(b, 'rejected', 'Time not available', `Sorry, ${b.salon_name} couldn't take your ${dayText(b.date)}, ${U.timeLabel(b.start)} request${reason ? ` (${reason})` : ''}. Please pick another time.`);
+  bookingEmail(b.id, 'rejected');
+  return { booking: bookingOut(getBooking(b.id)) };
+});
+
 route('POST', '/api/staff/bookings/:id/status', { staff: true }, ctx => {
   const b = staffBooking(ctx);
   const status = ctx.body.status;
@@ -1037,12 +1289,15 @@ route('POST', '/api/owner/map-link', { auth: true }, async ctx => {
 
 /* ---- salon owner ---- */
 route('POST', '/api/owner/salon', { auth: true }, ctx => {
+  // salon accounts sign in with mobile + password; an email (customer) account can't become a salon owner
+  if (!ctx.user.phone) throw new HttpError(403, 'Salon owners sign in with their mobile number and password. Please sign out and use "New salon".');
   if (db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(ctx.user.id)) throw new HttpError(400, 'You already have a salon');
   const d = salonInput(ctx.body);
   const id = U.newId('s');
-  db.prepare(`INSERT INTO salons (id, owner_id, name, type, city, area, address, lat, lng, phone, open, close, closed_days, hue, about, gap_min, accepting, approved, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)`)
-    .run(id, ctx.user.id, d.name, d.type, d.city, d.area, d.address, d.lat, d.lng, d.phone, d.open, d.close, JSON.stringify(d.closedDays), U.hashHue(d.name), d.about, d.gap, Date.now());
+  const inviteToken = newInviteToken();
+  db.prepare(`INSERT INTO salons (id, owner_id, name, type, city, area, address, lat, lng, phone, open, close, closed_days, hue, about, gap_min, accepting, approved, created_at, invite_token)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)`)
+    .run(id, ctx.user.id, d.name, d.type, d.city, d.area, d.address, d.lat, d.lng, d.phone, d.open, d.close, JSON.stringify(d.closedDays), U.hashHue(d.name), d.about, d.gap, Date.now(), inviteToken);
   return { salon: salonOut(getSalon(id)) };
 });
 route('PUT', '/api/owner/salon', { owner: true }, ctx => {
@@ -1323,7 +1578,7 @@ function sendRebookNudges(n = U.istNow()) {
 }
 
 function reminderTick() {
-  for (const f of [sendReminders, sendDayBefore, sendRebookNudges]) { try { f(); } catch (e) { console.error(`${f.name} failed:`, e); } }
+  for (const f of [expireRequests, sendReminders, sendDayBefore, sendRebookNudges]) { try { f(); } catch (e) { console.error(`${f.name} failed:`, e); } }
 }
 setInterval(reminderTick, 60e3).unref();
 setTimeout(reminderTick, 5e3).unref();
@@ -1333,11 +1588,13 @@ setInterval(() => {
   const now = Date.now();
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
   db.prepare('DELETE FROM otps WHERE expires_at < ? AND window_start < ?').run(now, now - 3600e3);
+  db.prepare('DELETE FROM email_codes WHERE expires_at < ? AND window_start < ?').run(now, now - 3600e3);
+  for (const [k, v] of emailIpHits) if (now - v.start > 3600e3) emailIpHits.delete(k);
   for (const [k, v] of ipHits) if (now - v.start > 3600e3) ipHits.delete(k);
 }, 3600e3).unref();
 
 server.listen(PORT, () => {
-  console.log(`TrimSlot running at http://localhost:${PORT}  (SMS: ${PROVIDER}${DEV_OTP ? ', dev OTP shown in app' : ''})`);
+  console.log(`TrimSlot running at http://localhost:${PORT}  (SMS: ${PROVIDER}${DEV_OTP ? ', dev OTP shown in app' : ''}; email: ${mail.PROVIDER}; customers ${CUSTOMERS_OPEN ? 'open' : 'closed'}; invite booking ${INVITE_BOOKING ? `on, hold ${HOLD_MINUTES} min` : 'off'})`);
 });
 
 module.exports = { sendDayBefore, sendRebookNudges };   // for tests

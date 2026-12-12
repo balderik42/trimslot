@@ -618,3 +618,25 @@ a.menu-item { color: inherit; text-decoration: none; }
 .cal-day:disabled { color: #C5CAD1; }
 .cal-day.closed { text-decoration: line-through; }
 .grid2 .cal-btn { font-size: 13.5px; padding: 0 10px; gap: 6px; }
+
+/* invite booking: requests, link card, request status */
+.status.requested { background: #FFF4E5; color: #B54708; }
+.status.rejected, .status.expired { background: #EEF0F2; color: var(--ink-2); }
+.req-card { background: #fff; border-radius: var(--r); padding: 16px; margin-bottom: 12px; border: 2px solid var(--ink); box-shadow: 0 8px 24px rgba(0,0,0,.08); }
+.req-card .k { font-size: 12px; font-weight: 800; color: #B54708; }
+.req-card .timer { font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
+.req-card h3 { font-size: 19px; font-weight: 800; margin-top: 8px; }
+.req-card p { font-size: 14px; color: var(--ink-2); margin-top: 4px; }
+.req-card .when { font-weight: 700; color: var(--ink); display: flex; gap: 6px; align-items: center; }
+.req-card .call-line { display: inline-flex; gap: 6px; align-items: center; margin-top: 8px; font-size: 14px; font-weight: 700; color: var(--ink); }
+.btn.big { height: 54px; font-size: 16px; }
+.btn.wa { background: #25D366; color: #fff; border-color: #25D366; }
+.invite-card h3 { display: flex; gap: 8px; align-items: center; font-size: 16px; font-weight: 800; }
+.link-box { padding: 12px 14px; border-radius: 12px; background: var(--bg); font-size: 13px; font-weight: 600; word-break: break-all; cursor: pointer; }
+.link.block { display: block; margin-left: auto; margin-right: auto; }
+.icon-btn.wide { width: auto; padding: 0 14px; gap: 6px; font-size: 13px; font-weight: 800; display: inline-flex; align-items: center; }
+.req-ring { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; font-size: 40px; margin: 8px auto 14px; background: var(--accent-soft); }
+.req-requested .req-ring { background: #FFF4E5; }
+.req-rejected .req-ring, .req-expired .req-ring, .req-cancelled .req-ring { background: #EEF0F2; }
+.list-item.tap { cursor: pointer; }
+.list-item .bk-date { flex-shrink: 0; }
