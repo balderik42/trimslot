@@ -5,7 +5,7 @@ TrimSlot runs as **one Node.js process** behind **Caddy** (HTTPS) on a small Lin
 ## 1. Before you start
 
 - [ ] A domain (e.g. `yourdomain.in`) with an **A record** pointing at the server's IP.
-- [ ] **Brevo** account for email (see "Email for invite booking" below). Phase 1.5 customers sign in by email, so without it customers can't book.
+- [ ] **Brevo** account for email (see "Email for invite booking" below). Phase 1.5 customers (who book with a salon code) sign in by email, so without it customers can't book.
 - [ ] MSG91 account with a **DLT-approved OTP template** (`##otp##` variable) – only needed for Phase 2 (customers signing in with their mobile number).
 - [ ] The final Privacy Policy and Terms text in `legal/privacy.html` and `legal/terms.html` (replace every `[...]`).
 - [ ] The admin mobile number(s) for approving salons.
@@ -44,8 +44,8 @@ sudo nano /etc/trimslot.env
 | `MSG91_DELAY_/CANCEL_/REMINDER_TEMPLATE_ID` | optional | SMS copies of alerts; in-app and phone alerts work without them |
 | `VAPID_SUBJECT` | `mailto:you@yourdomain.in` | Contact for phone-alert services |
 | `CUSTOMERS_OPEN` | `0` now, `1` in Phase 2 | `0`: no public salon list, no SMS sign-in for customers |
-| `INVITE_BOOKING` | `1` | Salons' private booking links (`#/s/…`) with email sign-in and booking requests |
-| `HOLD_MINUTES` | `30` | How long a request holds its time for the salon to accept or reject |
+| `INVITE_BOOKING` | `1` | Salon codes: customers type their salon's code, sign in by email and send booking requests |
+| `HOLD_MINUTES` | `30` | Minutes of the salon's opening time a request holds its slot for the salon to accept or reject |
 | `APP_URL` | `https://yourdomain.in` | Used for the links in emails |
 | `MAIL_PROVIDER` | `brevo` | `console` only prints emails in the log (testing) |
 | `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME` | from Brevo, e.g. `bookings@yourdomain.in`, `Kyoo` | Sign-in codes and booking emails |
@@ -66,7 +66,7 @@ sudo nano /etc/trimslot.env
 ### Phase 2 later (everyone can book, mobile sign-in)
 
 1. Get the MSG91 DLT templates approved and fill `SMS_PROVIDER`, `MSG91_*`.
-2. Set `CUSTOMERS_OPEN=1` and restart. The salon list, search and mobile OTP sign-in open; bookings made there are confirmed straight away. Salons' invite links keep working and stay request-based.
+2. Set `CUSTOMERS_OPEN=1` and restart. The salon list, search and mobile OTP sign-in open; bookings made there are confirmed straight away. Salon codes keep working and stay request-based.
 3. Email customers keep their accounts. Verifying their mobile number by SMS (so it can also sign in) is a planned Phase 2 feature – not built yet.
 
 ## 4. Start the app
@@ -119,7 +119,7 @@ Keep a separate safe copy of `/var/lib/trimslot/.secret` and `/var/lib/trimslot/
 ## 7. Check before telling shops
 
 - [ ] `https://yourdomain.in` opens with a padlock, and `/privacy` and `/terms` show the final text.
-- [ ] In **My salon → Details**, copy the salon's booking link, open it on your phone, sign in with your email – the code arrives by email (not shown on screen).
+- [ ] In **My salon → Details**, note the salon code. On your phone open the site, tap "Book with your salon's code", type it, and sign in with your email – the sign-in code arrives by email (not shown on screen).
 - [ ] Send a request, accept it from the salon's dashboard, and check the confirmation email and the WhatsApp button.
 - [ ] Phase 2 only: sign in with your own number – the OTP arrives by SMS (not shown on screen).
 - [ ] Profile shows **TrimSlot admin**; create a test salon with a second number, approve it in admin, book it, then hide or delete it.

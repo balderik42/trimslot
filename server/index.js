@@ -42,7 +42,9 @@ const MAX_REQUESTS = 2;                                   // open requests a cus
 const APP_URL = (process.env.APP_URL || `http://localhost:${Number(process.env.PORT) || 5173}`).replace(/\/+$/, '');
 const DEV_MAIL = mail.PROVIDER === 'console' && process.env.NODE_ENV !== 'production';   // show the email code in the app
 const EMAIL_TTL = 10 * 60e3, EMAIL_RESEND = 30e3, EMAIL_MAX_PER_HOUR = 5, EMAIL_MAX_ATTEMPTS = 5, EMAIL_IP_PER_HOUR = 30;
-const LINK_GONE_MSG = 'This link is no longer active. Please ask your salon for a new one.';
+const LINK_GONE_MSG = 'That salon code isn’t right, or the salon changed it. Please check the code with your salon.';
+const MIN_ANSWER_MIN = 15;                                // a request needs this many minutes of opening time for the salon to answer
+const CODE_MISSES_PER_HOUR = 30;                         // wrong salon codes per IP (stops guessing codes)
 const OTP_TTL = 5 * 60 * 1000, OTP_RESEND = 30 * 1000, OTP_MAX_PER_HOUR = 5, OTP_MAX_ATTEMPTS = 5;
 /* Behind Nginx/Caddy/Render/Railway every request comes from the proxy. TRUST_PROXY = how many proxies sit in front
    of the app (usually 1); the visitor's address is then read from X-Forwarded-For, counting from the right so a
@@ -746,21 +748,25 @@ route('GET', '/api/bootstrap', () => {
 });
 
 /* ---- invite link: one salon's booking page, nothing else ---- */
-const newInviteToken = () => crypto.randomBytes(12).toString('base64url');
-function inviteSalon(token) {
+function newInviteToken() { let code; do { code = U.salonCode(); } while (db.prepare('SELECT 1 FROM salons WHERE invite_token = ?').get(code)); return code; }
+const codeMisses = new Map();
+function inviteSalon(token, ip = '') {
   if (!INVITE_BOOKING) throw new HttpError(404, LINK_GONE_MSG);
-  const t = String(token || '');
-  const s = t.length >= 12 && db.prepare('SELECT * FROM salons WHERE invite_token = ?').get(t);
-  if (!s) throw new HttpError(404, LINK_GONE_MSG);
+  const now = Date.now(), h = codeMisses.get(ip) || { start: now, n: 0 };
+  if (now - h.start > 3600e3) { h.start = now; h.n = 0; }
+  if (h.n >= CODE_MISSES_PER_HOUR) throw new HttpError(429, 'Too many wrong codes. Please try again in an hour.');
+  const t = U.normSalonCode(token);
+  const s = U.SALON_CODE_RE.test(t) && db.prepare('SELECT * FROM salons WHERE invite_token = ?').get(t);
+  if (!s) { h.n++; codeMisses.set(ip, h); throw new HttpError(404, LINK_GONE_MSG); }
   return s;
 }
 route('GET', '/api/invite/:token', ctx => {
-  const s = inviteSalon(ctx.params.token);
+  const s = inviteSalon(ctx.params.token, ctx.ip);
   const n = U.istNow();
-  if (!s.approved) return { now: n, notOpen: true, salon: { id: s.id, name: s.name, city: s.city, area: s.area } };
+  if (!s.approved) return { now: n, notOpen: true, code: s.invite_token, salon: { id: s.id, name: s.name, city: s.city, area: s.area } };
   const svcMap = barberServiceMap();
   return {
-    now: n, salon: salonOut(s),
+    now: n, code: s.invite_token, salon: salonOut(s),
     barbers: db.prepare(`SELECT ${BARBER_COLS} FROM barbers WHERE deleted = 0 AND salon_id = ?`).all(s.id).map(r => barberOut(r, svcMap)),
     services: db.prepare('SELECT * FROM services WHERE deleted = 0 AND salon_id = ? ORDER BY rowid').all(s.id).map(serviceOut),
     ratings: db.prepare('SELECT id, salon_id, barber_id, customer_name, stars, comment, at FROM ratings WHERE salon_id = ? ORDER BY at DESC LIMIT 200').all(s.id)
@@ -793,7 +799,7 @@ route('POST', '/api/bookings', { auth: true }, ctx => {
   const viaInvite = b.inviteToken != null && b.inviteToken !== '';
   let salon;
   if (viaInvite) {
-    salon = inviteSalon(b.inviteToken);
+    salon = inviteSalon(b.inviteToken, ctx.ip);
     if (salon.id !== String(b.salonId || salon.id)) throw new HttpError(403, LINK_GONE_MSG);
     if (!salon.approved) throw new HttpError(400, 'This salon isn’t open for bookings yet.');
   } else {
@@ -843,8 +849,17 @@ route('POST', '/api/bookings', { auth: true }, ctx => {
 
     const id = U.newId('k');
     const snapshot = svcs.map(s => ({ id: s.id, name: s.name, price: s.price, duration: s.duration }));
-    // a request holds the slot HOLD_MINUTES (never past the slot's start); the first request in wins – this runs in one transaction
-    const holdUntil = viaInvite ? Math.min(Date.now() + HOLD_MINUTES * 60e3, slotStartMs(date, start)) : null;
+    // a request holds the slot HOLD_MINUTES of the salon's OPENING time (a request at closing time waits for the
+    // salon to open), never past the slot's start; the first request in wins – this runs in one transaction
+    let holdUntil = null;
+    if (viaInvite) {
+      const slotMs = slotStartMs(date, start);
+      const t0 = Date.now();
+      holdUntil = Math.min(holdEnd(salon, t0, HOLD_MINUTES), slotMs);
+      if (openMsBetween(salon, t0, holdUntil) < Math.min(MIN_ANSWER_MIN, HOLD_MINUTES) * 60e3) {
+        throw new HttpError(409, 'That time is too soon for the salon to confirm (they need a few open minutes to answer). Please pick a later time, or call the salon.');
+      }
+    }
     db.prepare(`INSERT INTO bookings (id, code, salon_id, barber_id, barber_name, user_id, customer_name, customer_phone, services, duration, total, date, start, status, source, created_by, created_at, hold_until)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'online', ?, ?, ?)`)
       .run(id, U.bookingCode(), salon.id, barber.id, barber.name, ctx.user.id, name, contact, JSON.stringify(snapshot), duration, total, date, start, viaInvite ? 'requested' : 'confirmed', ctx.user.id, Date.now(), holdUntil);
@@ -857,6 +872,28 @@ route('POST', '/api/bookings', { auth: true }, ctx => {
   return out;
 });
 
+/** Opening stretches of a salon from a moment on, day by day: [{ from, to }] in ms (closed days skipped). */
+function* openStretches(salon, fromMs) {
+  const open = U.toMin(salon.open), close = U.toMin(salon.close), closed = JSON.parse(salon.closed_days);
+  let date = U.istAt(fromMs).date;
+  for (let i = 0; i < 14; i++, date = U.addDays(date, 1)) {
+    if (closed.includes(U.dayOfWeek(date))) continue;
+    const to = slotStartMs(date, close); if (to <= fromMs) continue;
+    yield { from: Math.max(fromMs, slotStartMs(date, open)), to };
+  }
+}
+/** When `minutes` of the salon's opening time have passed after fromMs. */
+function holdEnd(salon, fromMs, minutes) {
+  let need = minutes * 60e3;
+  for (const s of openStretches(salon, fromMs)) { const take = Math.min(need, s.to - s.from); need -= take; if (need <= 0) return s.from + take; }
+  return fromMs + minutes * 60e3;
+}
+/** Opening time (ms) between two moments. */
+function openMsBetween(salon, a, b) {
+  let ms = 0;
+  for (const s of openStretches(salon, a)) { if (s.from >= b) break; ms += Math.min(s.to, b) - s.from; }
+  return ms;
+}
 /** ms timestamp of a slot (IST date + minutes of the day). */
 const slotStartMs = (date, min) => { const [y, m, d] = date.split('-').map(Number); return Date.UTC(y, m - 1, d, 0, min) - 330 * 60e3; };
 const dayText = date => { const t = U.istNow().date; return date === t ? 'today' : date === U.addDays(t, 1) ? 'tomorrow'
@@ -873,7 +910,8 @@ function notifyStaffRequest(bookingId) {
   const title = 'New booking request ⏳';
   const services = JSON.parse(b.services).map(v => v.name).join(', ');
   const mins = Math.max(1, Math.round((b.hold_until - Date.now()) / 60e3));
-  const body = `${b.customer_name} · ${services} · ${dayText(b.date)}, ${U.timeLabel(b.start)} with ${b.barber_name}. Accept or reject within ${mins} min.`;
+  const by = mins > 60 ? `by ${dayText(U.istAt(b.hold_until).date)}, ${U.timeLabel(U.istAt(b.hold_until).min)}` : `within ${mins} min`;
+  const body = `${b.customer_name} · ${services} · ${dayText(b.date)}, ${U.timeLabel(b.start)} with ${b.barber_name}. Accept or reject ${by}.`;
   for (const id of ids) {
     db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(U.newId('n'), id, b.id, 'request', title, body, Date.now());
     push.pushToUser(id, { title, body, tag: `request-${b.id}`, url: '#/o/dashboard' });
@@ -890,7 +928,7 @@ function bookingEmail(bookingId, kind) {
   const link = { label: 'Open your booking', url: `${APP_URL}/#/s/${s.invite_token}/mine` };
   const t = {
     received: [`Request sent to ${s.name}`, { title: 'We sent your request', lines: [
-      `${s.name} will confirm your ${services} on ${when} within ${Math.round(HOLD_MINUTES)} minutes.`,
+      `${s.name} will confirm your ${services} on ${when} ${b.hold_until - Date.now() > 60 * 60e3 ? `by ${dayText(U.istAt(b.hold_until).date)}, ${U.timeLabel(U.istAt(b.hold_until).min)} (after they open)` : `within ${Math.max(1, Math.round((b.hold_until - Date.now()) / 60e3))} minutes`}.`,
       'The time is held for you until then. We will email you their answer.'], button: link }],
     confirmed: [`Confirmed: ${s.name}, ${when}`, { title: 'Your booking is confirmed ✅', lines: [
       { html: `<b>${mail.escHtml(s.name)}</b><br>${mail.escHtml(s.address)}, ${mail.escHtml(s.city)}`, text: `${s.name}\n${s.address}, ${s.city}` },

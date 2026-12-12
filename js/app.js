@@ -394,6 +394,16 @@ const kyooLockup = () => '<svg class="lockup" viewBox="220 80 1096 750" role="im
 /* =========================================================
    VIEWS – common
    ========================================================= */
+/** "Book with your salon's code": the code the salon tells its customers (6 letters/numbers). */
+function codeBoxHTML(msg = '') {
+  return `<form class="code-box" data-form="salonCode">
+    <h3>Book with your salon's code</h3>
+    <p>Ask your salon for their Kyoo code, then type it here.</p>
+    ${msg ? `<p class="code-err">${esc(msg)}</p>` : ''}
+    <div class="code-row"><input class="input code-input" name="code" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="e.g. RC4K7P" required/>
+    <button class="btn" type="submit">Go ${ic('right', 'sm')}</button></div>
+  </form>`;
+}
 function viewLanding() {
   return `<div class="landing">
     ${kyooLockup()}
@@ -404,7 +414,8 @@ function viewLanding() {
     </div>
     ${cfg.customersOpen ? `<button class="role-card primary" data-act="setMode" data-mode="customer">
       <span class="ic">💇</span><span class="grow"><h3>Book an appointment</h3><p>Find salons near you, choose services & book a slot</p></span>${ic('right')}
-    </button>` : `<div class="role-card soon"><span class="ic">💇</span><span class="grow"><h3>Booking opens soon</h3><p>Salons in Kondotty are joining Kyoo now. Customer booking starts shortly.</p></span></div>`}
+    </button>` : cfg.inviteBooking ? '' : `<div class="role-card soon"><span class="ic">💇</span><span class="grow"><h3>Booking opens soon</h3><p>Salons in Kondotty are joining Kyoo now. Customer booking starts shortly.</p></span></div>`}
+    ${cfg.inviteBooking ? codeBoxHTML() : ''}
     <button class="role-card" data-act="setMode" data-mode="owner">
       <span class="ic alt">💈</span><span class="grow"><h3>I own or work at a salon</h3><p>Owners manage the salon · barbers see their queue & sales</p></span>${ic('right')}
     </button>
@@ -648,7 +659,7 @@ function confirmSheet() {
   const s = salonById(st.book.salonId); const cart = cartTotals(s.id);
   const br = st.book.barberId === 'any' ? null : barberById(st.book.barberId);
   const req = inviteMode();
-  const summary = `<h2>${req ? 'Send booking request' : 'Confirm booking'}</h2><p class="sub">${req ? `${esc(s.name)} confirms within ${Math.round(cfg.holdMinutes)} minutes. We hold the time for you until then. Pay at the salon.` : 'Pay at the salon after your service. Free cancellation.'}</p>
+  const summary = `<h2>${req ? 'Send booking request' : 'Confirm booking'}</h2><p class="sub">${req ? `${esc(s.name)} answers within ${Math.round(cfg.holdMinutes)} minutes (if they're closed now, soon after they open). We hold the time for you until then. Pay at the salon.` : 'Pay at the salon after your service. Free cancellation.'}</p>
   <div class="summary">
     <div class="ln"><span>Salon</span><b>${esc(s.name)}</b></div>
     <div class="ln"><span>When</span><b>${dateLabel(st.book.date)}, ${timeLabel(st.book.start)}</b></div>
@@ -710,15 +721,20 @@ const rerenderEauth = () => { const b = $('#eauthBox'); if (b) { b.innerHTML = e
 
 function viewInviteLoading() { return `<div class="splash">${kyooMark()}<div class="spinner"></div></div>`; }
 function viewInviteGone(msg) {
-  return `<div class="screen no-tab"><div class="empty" style="margin-top:18vh"><div class="e">🔗</div><h3>This link is no longer active</h3>
-    <p>${msg && msg !== 'gone' ? esc(msg) : 'Please ask your salon for their new Kyoo booking link.'}</p></div></div>`;
+  return `<div class="screen no-tab"><div class="pagebar"><button class="icon-btn" data-act="go" data-href="#/">${ic('back')}</button></div>
+    <div class="empty" style="margin-top:4vh"><div class="e">🔎</div><h3>That code didn't work</h3>
+    <p>${msg && msg !== 'gone' ? esc(msg) : 'Please check the code with your salon – they may have changed it.'}</p></div>
+    ${codeBoxHTML()}</div>`;
 }
 function viewInviteNotOpen() {
   const s = inv.data.salon;
   return `<div class="screen no-tab"><div class="empty" style="margin-top:18vh"><div class="e">💈</div><h3>${esc(s.name)}</h3>
     <p>This salon isn't open for bookings on Kyoo yet. Please call the salon, or try this link again in a few days.</p></div></div>`;
 }
-const holdLeft = b => { const ms = Math.max(0, (b.holdUntil || 0) - Date.now()); const m = Math.floor(ms / 60e3), s = Math.floor(ms / 1000) % 60; return m >= 1 ? `${m} min` : `${s} s`; };
+const LONG_HOLD = 60 * 60e3;          // longer than this: the salon is closed now – show the time, not a countdown
+const holdBy = b => { const t = istAt(b.holdUntil); return `${shortTime(t.min)}${t.date === todayKey() ? '' : t.date === addDays(todayKey(), 1) ? ' tomorrow' : ', ' + dateLabel(t.date)}`; };
+const holdLeft = b => { const ms = Math.max(0, (b.holdUntil || 0) - Date.now()); if (ms > LONG_HOLD) return holdBy(b); const m = Math.floor(ms / 60e3), s = Math.floor(ms / 1000) % 60; return m >= 1 ? `${m} min` : `${s} s`; };
+const holdLong = b => (b.holdUntil || 0) - Date.now() > LONG_HOLD;
 /** Request status page (polls while waiting). */
 function viewInviteRequest(id) {
   const b = db.mine.find(x => x.id === id);
@@ -726,7 +742,9 @@ function viewInviteRequest(id) {
   const s = salonById(b.salonId) || { name: b.salonName, lat: 0, lng: 0, address: '', city: '' };
   const waiting = b.status === 'requested' && b.holdUntil > Date.now();
   const head = {
-    requested: ['⏳', `Waiting for ${esc(s.name)}`, `The salon answers within <b id="holdLeft" data-until="${b.holdUntil}">${holdLeft(b)}</b>. We hold the time for you until then and email you their answer.`],
+    requested: ['⏳', `Waiting for ${esc(s.name)}`, holdLong(b)
+      ? `The salon is closed now. They answer by <b>${holdBy(b)}</b>, after they open. We hold the time for you until then and email you their answer.`
+      : `The salon answers within <b id="holdLeft" data-until="${b.holdUntil}">${holdLeft(b)}</b>. We hold the time for you until then and email you their answer.`],
     confirmed: ['✅', 'Booking confirmed!', `See you soon, ${esc(b.customerName.split(' ')[0])}. We emailed you the details.`],
     rejected: ['🙏', 'Not available', `Sorry, ${esc(s.name)} can't take this time${b.rejectReason ? ` (${esc(b.rejectReason)})` : ''}. Please pick another time.`],
     expired: ['⌛', 'No answer in time', `${esc(s.name)} didn't answer in time, so the time was released. You can send a new request, or call the salon.`],
@@ -1211,7 +1229,7 @@ const isOpenRequest = b => b.status === 'requested' && b.holdUntil > Date.now();
 const notInQueue = b => b.status === 'requested' || b.status === 'rejected' || b.status === 'expired';
 function requestCard(b) {
   return `<div class="req-card">
-    <div class="row between"><small class="k">⏳ Booking request${isOwner() ? ` · ${esc(b.barberName)}` : ''}</small><span class="timer">Expires in <b data-until="${b.holdUntil}">${holdLeft(b)}</b></span></div>
+    <div class="row between"><small class="k">⏳ Booking request${isOwner() ? ` · ${esc(b.barberName)}` : ''}</small><span class="timer">${holdLong(b) ? `Answer by <b>${holdBy(b)}</b>` : `Expires in <b data-until="${b.holdUntil}">${holdLeft(b)}</b>`}</span></div>
     <h3>${esc(b.customerName)}</h3>
     <p>${svcNames(b)} · ${inr(b.total)}</p>
     <p class="when">${ic('cal', 'xs')} ${dateLabel(b.date)}, ${timeLabel(b.start)} – ${timeLabel(b.start + b.duration)}</p>
@@ -1453,12 +1471,13 @@ function timingHint(v) {
 const inviteUrl = s => `${location.origin}/#/s/${s.inviteToken}`;
 function inviteLinkCard(s) {
   if (!cfg.inviteBooking || !s.inviteToken) return '';
+  const msg = `Book your next visit at ${s.name} on Kyoo: open ${location.host} and enter our code ${s.inviteToken} (or tap ${inviteUrl(s)}). Pick a time and we'll confirm it.`;
   return `<div class="card invite-card">
-    <h3>${ic('send', 'sm')} Your booking link</h3>
-    <p class="hint" style="margin:4px 0 10px">Share it with your customers. They pick a time and send a request; you accept or reject it here within ${Math.round(cfg.holdMinutes)} minutes.${s.approved === false ? ' <b>It starts working once Kyoo approves your salon.</b>' : ''}</p>
-    <div class="link-box" data-act="copyInvite">${esc(inviteUrl(s))}</div>
-    <div class="grid2 mt12"><button class="btn white" data-act="copyInvite">${ic('copy', 'sm')} Copy</button><a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Book your next visit at ${s.name} on Kyoo: pick a time and we'll confirm it. ${inviteUrl(s)}`)}">${ic('send', 'sm')} Share on WhatsApp</a></div>
-    <button class="link block mt12" data-act="newInvite">Make a new link</button>
+    <h3>Your salon code</h3>
+    <div class="salon-code" data-act="copyInvite">${s.inviteToken.split('').map(ch => `<span>${ch}</span>`).join('')}</div>
+    <p class="hint" style="margin:10px 0 0">Tell customers: <b>open ${esc(location.host)} → "Book with your salon's code"</b> and type this code. Write it on your counter or mirror. They pick a time and send a request; you accept or reject it here.${s.approved === false ? ' <b>It starts working once Kyoo approves your salon.</b>' : ''}</p>
+    <div class="grid2 mt12"><button class="btn white" data-act="copyInvite">${ic('copy', 'sm')} Copy code</button><a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">${ic('send', 'sm')} Share</a></div>
+    <button class="link block mt12" data-act="newInvite">Change the code</button>
   </div>`;
 }
 function viewOwnerManage() {
@@ -1612,8 +1631,10 @@ function render() {
       if (!v) return go('#/o/dashboard');
       html = v();
     }
-  } else if (side === 's') {          // invite link: this salon only – no explore, no other salons
+  } else if (side === 's') {          // salon code (#/s/<code>): this salon only – no explore, no other salons
     const sub = id, extra = path.split('/')[4];
+    const code = String(page || '').toUpperCase().replace(/[\s-]/g, '');
+    if (code !== page) return go(location.hash.replace('#/s/' + page, '#/s/' + code));
     if (!cfg.inviteBooking) html = viewInviteGone();
     else if (inv.token !== page || (!inv.data && !inv.error)) { if (!inv.loading) loadInvite(page).then(render); html = viewInviteLoading(); }
     else if (inv.error) html = viewInviteGone(inv.error);
@@ -1840,12 +1861,12 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   },
   copyInvite: async () => {
     const s = staffSalon();
-    try { await navigator.clipboard.writeText(inviteUrl(s)); toast('Link copied'); } catch (e) { toast(inviteUrl(s)); }
+    try { await navigator.clipboard.writeText(s.inviteToken); toast(`Code ${s.inviteToken} copied`); } catch (e) { toast(s.inviteToken); }
   },
   newInvite: async () => {
-    if (!confirm('Make a new booking link? The old link will stop working – customers who have it will need the new one.')) return;
+    if (!confirm('Change your salon code? The old code will stop working – customers who know it will need the new one.')) return;
     const r = await api('/owner/salon/invite', { method: 'POST' });
-    const s = staffSalon(); s.inviteToken = r.inviteToken; render(); toast('New link ready. Share it with your customers.');
+    const s = staffSalon(); s.inviteToken = r.inviteToken; render(); toast(`New code: ${r.inviteToken}`);
   },
   cancelReq: async el => {
     const b = db.mine.find(x => x.id === el.dataset.id); if (!b) return;
@@ -2049,6 +2070,11 @@ const F = {
     auth.step = 'phone'; auth.devCode = null;
     if (after) await after(); else { closeSheet(); render(); }
   },
+  salonCode: (f, fd) => {
+    const code = String(fd.get('code') || '').toUpperCase().replace(/[\s-]/g, '');
+    if (!/^[A-Z0-9]{6}$/.test(code)) return toast('The code has 6 letters and numbers, e.g. RC4K7P');
+    inv.token = null; go('#/s/' + code);
+  },
   emailStart: async (f, fd) => {
     eauth.email = String(fd.get('email') || '').trim();
     const r = await api('/auth/email/start', { method: 'POST', body: { email: eauth.email } });
@@ -2188,6 +2214,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet()
 setInterval(() => {                  // live countdowns ("answers within 24 min", "expires in 3 min")
   document.querySelectorAll('[data-until]').forEach(el => {
     const left = +el.dataset.until - Date.now();
+    if (left > 60 * 60e3) return;
     if (left <= 0) { if (!el.dataset.done) { el.dataset.done = 1; setTimeout(() => { if (!$('#sheetRoot').innerHTML) (inviteMode() ? loadMine() : refreshAll()).then(render).catch(() => {}); }, 2500); } el.textContent = '0 s'; return; }
     el.textContent = left >= 60e3 ? `${Math.floor(left / 60e3)} min` : `${Math.floor(left / 1000)} s`;
   });

@@ -151,10 +151,12 @@ db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)');
 db.exec(`CREATE TABLE IF NOT EXISTS email_codes (
   email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
   sent_at INTEGER NOT NULL, window_start INTEGER NOT NULL, window_count INTEGER NOT NULL)`);
-addColumn('salons', 'invite_token', 'TEXT');         // the salon's private booking link: #/s/<token>
+addColumn('salons', 'invite_token', 'TEXT');         // the salon's booking code (6 characters) – customers type it, or open #/s/<code>
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_salons_invite ON salons(invite_token)');
-for (const s of db.prepare('SELECT id FROM salons WHERE invite_token IS NULL').all()) {
-  db.prepare('UPDATE salons SET invite_token = ? WHERE id = ?').run(crypto.randomBytes(12).toString('base64url'), s.id);
+for (const s of db.prepare('SELECT id, invite_token FROM salons').all()) {
+  if (s.invite_token && U.SALON_CODE_RE.test(s.invite_token)) continue;      // earlier long link tokens become short codes
+  let code; do { code = U.salonCode(); } while (db.prepare('SELECT 1 FROM salons WHERE invite_token = ?').get(code));
+  db.prepare('UPDATE salons SET invite_token = ? WHERE id = ?').run(code, s.id);
 }
 addColumn('bookings', 'hold_until', 'INTEGER');       // status 'requested': the slot is held for the salon to answer until then
 addColumn('bookings', 'reject_reason', 'TEXT');
