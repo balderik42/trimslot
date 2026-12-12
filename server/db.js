@@ -158,6 +158,8 @@ for (const s of db.prepare('SELECT id, invite_token FROM salons').all()) {
   let code; do { code = U.salonCode(); } while (db.prepare('SELECT 1 FROM salons WHERE invite_token = ?').get(code));
   db.prepare('UPDATE salons SET invite_token = ? WHERE id = ?').run(code, s.id);
 }
+/* the salons a customer added with a salon code ("My salons"); they keep them even if the salon changes its code */
+db.exec('CREATE TABLE IF NOT EXISTS customer_salons (user_id TEXT NOT NULL, salon_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (user_id, salon_id))');
 addColumn('bookings', 'hold_until', 'INTEGER');       // status 'requested': the slot is held for the salon to answer until then
 addColumn('bookings', 'reject_reason', 'TEXT');
 db.exec("CREATE INDEX IF NOT EXISTS idx_bookings_requested ON bookings(status, hold_until)");
