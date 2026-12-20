@@ -32,7 +32,7 @@ const SESSION_DAYS = 60;
 /* Phase 1 (shops only): CUSTOMERS_OPEN=0 closes customer sign-in (OTP SMS) and online booking until Phase 2.
    Default: closed in production, open while developing. */
 const CUSTOMERS_OPEN = process.env.CUSTOMERS_OPEN != null ? process.env.CUSTOMERS_OPEN === '1' : !PROD;
-const CUSTOMERS_CLOSED_MSG = 'Kyoo opens for customers soon. Salons are joining now.';
+const CUSTOMERS_CLOSED_MSG = 'Ykyoo opens for customers soon. Salons are joining now.';
 /* Phase 1.5 – invite booking: each salon shares a private link (#/s/<token>) with its own customers. They sign in with
    EMAIL (no SMS), give a mobile number for contact only, and send a booking REQUEST. The slot is held HOLD_MINUTES for
    the salon to accept or reject; only accepted bookings are confirmed. Works while CUSTOMERS_OPEN is off. */
@@ -42,7 +42,7 @@ const MAX_REQUESTS = 2;                                   // open requests a cus
 const APP_URL = (process.env.APP_URL || `http://localhost:${Number(process.env.PORT) || 5173}`).replace(/\/+$/, '');
 const DEV_MAIL = mail.PROVIDER === 'console' && process.env.NODE_ENV !== 'production';   // show the email code in the app
 const EMAIL_TTL = 10 * 60e3, EMAIL_RESEND = 30e3, EMAIL_MAX_PER_HOUR = 5, EMAIL_MAX_ATTEMPTS = 5, EMAIL_IP_PER_HOUR = 30;
-const ALLOW_SELF_SIGNUP = process.env.ALLOW_SELF_SIGNUP === '1';   // off: only Kyoo admins add salons
+const ALLOW_SELF_SIGNUP = process.env.ALLOW_SELF_SIGNUP === '1';   // off: only Ykyoo admins add salons
 const LINK_GONE_MSG = 'That salon code isn’t right, or the salon changed it. Please check the code with your salon.';
 const MIN_ANSWER_MIN = 15;                                // a request needs this many minutes of opening time for the salon to answer
 const CODE_MISSES_PER_HOUR = 30;                         // wrong salon codes per IP (stops guessing codes)
@@ -402,9 +402,9 @@ route('POST', '/api/auth/email/start', async ctx => {
   }
   const code = String(crypto.randomInt(100000, 1000000));
   try {
-    await mail.sendMail(email, `Your Kyoo code: ${code}`, { title: 'Your sign-in code', lines: [
+    await mail.sendMail(email, `Your Ykyoo code: ${code}`, { title: 'Your sign-in code', lines: [
       { html: `<span style="font-size:28px;font-weight:800;letter-spacing:6px">${code}</span>`, text: code },
-      'Enter this code in Kyoo to sign in. It works for 10 minutes.',
+      'Enter this code in Ykyoo to sign in. It works for 10 minutes.',
       'Didn’t ask for it? You can ignore this email.'] }, { secret: code });
   } catch (e) { console.error('Email code send failed:', e.message); throw new HttpError(502, 'Could not send the email. Please check the address and try again.'); }
   db.prepare(`INSERT INTO email_codes (email, code_hash, expires_at, attempts, sent_at, window_start, window_count) VALUES (?, ?, ?, 0, ?, ?, ?)
@@ -511,7 +511,7 @@ route('POST', '/api/auth/password', ctx => {
   const password = String(ctx.body.password ?? '');
   const now = Date.now();
   const t = db.prepare('SELECT * FROM pin_tries WHERE phone = ?').get(phone);
-  if (t && t.locked_until > now) throw new HttpError(429, `Too many wrong passwords. Try again in ${Math.ceil((t.locked_until - now) / 60e3)} min. Forgot it? Barbers: ask your salon owner. Owners: contact Kyoo support.`);
+  if (t && t.locked_until > now) throw new HttpError(429, `Too many wrong passwords. Try again in ${Math.ceil((t.locked_until - now) / 60e3)} min. Forgot it? Barbers: ask your salon owner. Owners: contact Ykyoo support.`);
   const user = db.prepare('SELECT password_hash FROM users WHERE phone = ?').get(phone);
   const barbers = db.prepare('SELECT password_hash FROM barbers WHERE phone = ? AND deleted = 0 AND password_hash IS NOT NULL').all(phone);
   // always at least one hash check, so an unknown number takes as long as a wrong password
@@ -528,15 +528,15 @@ route('POST', '/api/auth/password', ctx => {
 });
 
 route('POST', '/api/auth/register', ctx => {
-  // salons join through Kyoo: the admin creates the owner's account and salon (POST /api/admin/salons)
-  if (!ALLOW_SELF_SIGNUP) throw new HttpError(403, 'Salon accounts are created by Kyoo. Please contact Kyoo to join.');
+  // salons join through Ykyoo: the admin creates the owner's account and salon (POST /api/admin/salons)
+  if (!ALLOW_SELF_SIGNUP) throw new HttpError(403, 'Salon accounts are created by Ykyoo. Please contact Ykyoo to join.');
   loginIpCheck(ctx.ip);
   const name = str(ctx.body.name, { field: 'your name', min: 2, max: 40 });
   const phone = phoneOf(ctx.body.phone);
   const password = passwordOf(ctx.body.password);
   // admin numbers never self-register (someone could claim the admin's number first): use scripts/set-password.js on the server
-  if (ADMIN_PHONES.has(phone) || db.prepare('SELECT 1 FROM users WHERE phone = ?').get(phone)) throw new HttpError(400, 'This number already has a Kyoo account. Sign in with your password, or ask Kyoo support to reset it.');
-  if (db.prepare('SELECT 1 FROM barbers WHERE phone = ? AND deleted = 0').get(phone)) throw new HttpError(400, 'This number is a barber at a salon on Kyoo. Ask your salon owner for your password.');
+  if (ADMIN_PHONES.has(phone) || db.prepare('SELECT 1 FROM users WHERE phone = ?').get(phone)) throw new HttpError(400, 'This number already has a Ykyoo account. Sign in with your password, or ask Ykyoo support to reset it.');
+  if (db.prepare('SELECT 1 FROM barbers WHERE phone = ? AND deleted = 0').get(phone)) throw new HttpError(400, 'This number is a barber at a salon on Ykyoo. Ask your salon owner for your password.');
   db.prepare('INSERT INTO users (id, phone, name, created_at, password_hash) VALUES (?, ?, ?, ?, ?)').run(U.newId('u'), phone, name, Date.now(), hashSecret(password));
   return signIn(phone, name);
 });
@@ -617,7 +617,7 @@ route('GET', '/api/me', { auth: true }, ctx => ({ user: userOut(ctx.user), ...ro
 route('DELETE', '/api/me', { auth: true }, ctx => {
   const u = ctx.user;
   if (db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(u.id)) {
-    throw new HttpError(400, 'You own a salon on Kyoo. Please contact Kyoo support to close it or hand it over first, then delete your account.');
+    throw new HttpError(400, 'You own a salon on Ykyoo. Please contact Ykyoo support to close it or hand it over first, then delete your account.');
   }
   const n = U.istNow();
   const upcoming = db.prepare(`SELECT id, salon_id, barber_id, date FROM bookings WHERE (user_id = ? OR customer_phone = ?) AND status IN ('confirmed', 'requested') AND started_at IS NULL
@@ -715,7 +715,7 @@ route('GET', '/api/admin/overview', { auth: true }, ctx => {
   };
   return { salons, live: totals.salonsLive, totals, stats: [windowStats(1), windowStats(7), windowStats(30)] };
 });
-/** Kyoo adds a salon: the owner's account (mobile + a first password they change at first sign-in) and the salon.
+/** Ykyoo adds a salon: the owner's account (mobile + a first password they change at first sign-in) and the salon.
     The owner then signs in and completes the details (photo, address, hours, barbers, services). */
 route('POST', '/api/admin/salons', { auth: true }, ctx => {
   requireAdmin(ctx);
@@ -727,10 +727,10 @@ route('POST', '/api/admin/salons', { auth: true }, ctx => {
   const type = ['men', 'women', 'unisex'].includes(b.type) ? b.type : 'men';
   const city = CITIES[b.city] ? b.city : 'Kondotty';
   const area = str(b.area, { field: 'the area', max: 40 });
-  if (ADMIN_PHONES.has(phone)) throw new HttpError(400, 'That is a Kyoo admin number. Use the owner\'s own number.');
-  if (db.prepare('SELECT 1 FROM barbers WHERE phone = ? AND deleted = 0').get(phone)) throw new HttpError(400, 'That number is a barber at a salon on Kyoo.');
+  if (ADMIN_PHONES.has(phone)) throw new HttpError(400, 'That is a Ykyoo admin number. Use the owner\'s own number.');
+  if (db.prepare('SELECT 1 FROM barbers WHERE phone = ? AND deleted = 0').get(phone)) throw new HttpError(400, 'That number is a barber at a salon on Ykyoo.');
   const existing = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
-  if (existing && db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(existing.id)) throw new HttpError(400, 'That number already owns a salon on Kyoo.');
+  if (existing && db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(existing.id)) throw new HttpError(400, 'That number already owns a salon on Ykyoo.');
   const id = U.newId('s'), code = newInviteToken();
   tx(() => {
     let ownerId = existing?.id;
@@ -743,7 +743,7 @@ route('POST', '/api/admin/salons', { auth: true }, ctx => {
   forgetPhone(phone);
   return { salon: { ...salonOut(getSalon(id)), code } };
 });
-/** Everything about one salon, for the Kyoo team. */
+/** Everything about one salon, for the Ykyoo team. */
 route('GET', '/api/admin/salons/:id', { auth: true }, ctx => {
   requireAdmin(ctx);
   const s = getSalon(ctx.params.id); if (!s) throw new HttpError(404, 'Salon not found');
@@ -791,7 +791,7 @@ function salonCounts(salonId) {
     services: q('SELECT COUNT(*) n FROM services WHERE salon_id = ? AND deleted = 0'),
   };
 }
-/** Kyoo deletes a salon for good: the salon, its barbers, services, bookings, ratings, time off, photo and code.
+/** Ykyoo deletes a salon for good: the salon, its barbers, services, bookings, ratings, time off, photo and code.
     Refused while customers have upcoming bookings or waiting requests there (hide it, and cancel those first).
     The owner's account stays (it then shows "No salon on this number"); barbers' accounts stay too.
     The salon's name must be typed to confirm. */
@@ -821,7 +821,7 @@ route('POST', '/api/admin/salons/:id/approve', { auth: true }, ctx => {
   const approved = ctx.body.approved ? 1 : 0;
   db.prepare('UPDATE salons SET approved = ? WHERE id = ?').run(approved, s.id);
   if (approved && !s.approved && s.owner_id) {
-    const title = 'Your salon is live 🎉', body = `${s.name} is approved. Customers can now find you and book on Kyoo.`;
+    const title = 'Your salon is live 🎉', body = `${s.name} is approved. Customers can now find you and book on Ykyoo.`;
     db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?)')
       .run(U.newId('n'), s.owner_id, 'approved', title, body, Date.now());
     push.pushToUser(s.owner_id, { title, body, tag: `approved-${s.id}`, url: '#/o/dashboard' });
@@ -917,7 +917,7 @@ route('GET', '/api/my/salons', { auth: true }, ctx => {
 });
 route('POST', '/api/my/salons', { auth: true }, ctx => {
   const s = inviteSalon(ctx.body.code, ctx.ip);
-  if (!s.approved) throw new HttpError(400, `${s.name} isn’t open for bookings on Kyoo yet. Please try again in a few days.`);
+  if (!s.approved) throw new HttpError(400, `${s.name} isn’t open for bookings on Ykyoo yet. Please try again in a few days.`);
   db.prepare('INSERT OR IGNORE INTO customer_salons (user_id, salon_id, created_at) VALUES (?, ?, ?)').run(ctx.user.id, s.id, Date.now());
   return { now: U.istNow(), ...salonPayload(s) };
 });
@@ -1093,7 +1093,7 @@ function bookingEmail(bookingId, kind) {
       { html: `<b>${mail.escHtml(s.name)}</b><br>${mail.escHtml(s.address)}, ${mail.escHtml(s.city)}`, text: `${s.name}\n${s.address}, ${s.city}` },
       `When: ${when}`, `Service: ${services} (${b.duration} min, pay ${'₹' + b.total} at the salon)`, `Barber: ${b.barber_name}`, `Booking code: ${b.code}`,
       { html: `<a href="https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}">Open in Google Maps</a>`, text: `Map: https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lng}` },
-      'Can’t come? Please cancel in Kyoo so someone else can take the time.'], button: link }],
+      'Can’t come? Please cancel in Ykyoo so someone else can take the time.'], button: link }],
     rejected: [`${s.name} couldn’t take your booking`, { title: 'Sorry, that time isn’t available', lines: [
       `${s.name} couldn’t accept your ${services} on ${when}${b.reject_reason ? ` (${b.reject_reason})` : ''}.`, 'Please pick another time.'], button: { label: 'Book another time', url: `${APP_URL}/#/k/salon/${s.id}` } }],
     expired: [`No answer yet from ${s.name}`, { title: 'Your request ran out of time', lines: [
@@ -1370,7 +1370,7 @@ route('POST', '/api/staff/bookings/:id/status', { staff: true }, ctx => {
     notify(b, 'cancel', ctx.body.rejected ? 'Booking not accepted' : 'Appointment cancelled',
       ctx.body.rejected
         ? `Sorry, ${b.salon_name} couldn't accept your ${U.timeLabel(b.start)} booking on ${b.date}${reason ? ` (${reason})` : ''}.`
-        : `Sorry, ${b.salon_name} had to cancel your ${U.timeLabel(b.start)} appointment on ${b.date}${reason ? ` (${reason})` : ''}. Please book another slot in Kyoo.`,
+        : `Sorry, ${b.salon_name} had to cancel your ${U.timeLabel(b.start)} appointment on ${b.date}${reason ? ` (${reason})` : ''}. Please book another slot in Ykyoo.`,
       { time: U.timeLabel(b.start), date: b.date, salon: b.salon_name });
   }
   recomputeDelays(b.salon_id, b.barber_id, b.date);
@@ -1472,7 +1472,7 @@ route('POST', '/api/owner/map-link', { auth: true }, async ctx => {
   for (let hop = 0; !found && url && hop < 5; hop++) {
     if (url.protocol !== 'https:' || !MAP_HOSTS.test(url.hostname)) break;
     let res;
-    try { res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000), headers: { 'user-agent': 'Mozilla/5.0 (Kyoo salon setup)' } }); }
+    try { res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000), headers: { 'user-agent': 'Mozilla/5.0 (Ykyoo salon setup)' } }); }
     catch { throw new HttpError(502, 'Couldn’t open that link. Check your internet, or paste the coordinates instead.'); }
     const next = res.headers.get('location');
     if (!next) break;
@@ -1485,8 +1485,8 @@ route('POST', '/api/owner/map-link', { auth: true }, async ctx => {
 
 /* ---- salon owner ---- */
 route('POST', '/api/owner/salon', { auth: true }, ctx => {
-  // salons are added by Kyoo (an owner without a salon can't make one) – kept for self sign-up mode
-  if (!ALLOW_SELF_SIGNUP) throw new HttpError(403, 'Salons are added by Kyoo. Please contact Kyoo.');   // Kyoo admins use the dashboard's + Add salon
+  // salons are added by Ykyoo (an owner without a salon can't make one) – kept for self sign-up mode
+  if (!ALLOW_SELF_SIGNUP) throw new HttpError(403, 'Salons are added by Ykyoo. Please contact Ykyoo.');   // Ykyoo admins use the dashboard's + Add salon
   // salon accounts sign in with mobile + password; an email (customer) account can't become a salon owner
   if (!ctx.user.phone) throw new HttpError(403, 'Salon owners sign in with their mobile number and password. Please sign out and use "New salon".');
   if (db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(ctx.user.id)) throw new HttpError(400, 'You already have a salon');

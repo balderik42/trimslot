@@ -8,7 +8,7 @@ TrimSlot runs as **one Node.js process** behind **Caddy** (HTTPS) on a small Lin
 - [ ] **Brevo** account for email (see "Email for invite booking" below). Phase 1.5 customers (who book with a salon code) sign in by email, so without it customers can't book.
 - [ ] MSG91 account with a **DLT-approved OTP template** (`##otp##` variable) – only needed for Phase 2 (customers signing in with their mobile number).
 - [ ] The final Privacy Policy and Terms text in `legal/privacy.html` and `legal/terms.html` (replace every `[...]`).
-- [ ] The admin mobile number(s): they open the Kyoo dashboard and add every salon (salons can't sign up themselves).
+- [ ] The admin mobile number(s): they open the Ykyoo dashboard and add every salon (salons can't sign up themselves).
 
 ## 2. Install
 
@@ -39,7 +39,7 @@ sudo nano /etc/trimslot.env
 | `APP_SECRET` | long random string | Protects OTP codes and sessions. Generate: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
 | `DATA_DIR` | `/var/lib/trimslot` | Database, keys and backups – on the server's persistent disk |
 | `TRUST_PROXY` | `1` | Caddy sits in front; needed for the OTP limit per visitor |
-| `ADMIN_PHONES` | your mobile(s) | Who can use the Kyoo dashboard at `#/admin`: add salons, see all numbers, salons and customers. Give them a password with `scripts/set-password.js` |
+| `ADMIN_PHONES` | your mobile(s) | Who can use the Ykyoo dashboard at `#/admin`: add salons, see all numbers, salons and customers. Give them a password with `scripts/set-password.js` |
 | `SMS_PROVIDER`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | from MSG91 | OTP SMS |
 | `MSG91_DELAY_/CANCEL_/REMINDER_TEMPLATE_ID` | optional | SMS copies of alerts; in-app and phone alerts work without them |
 | `VAPID_SUBJECT` | `mailto:you@yourdomain.in` | Contact for phone-alert services |
@@ -48,7 +48,7 @@ sudo nano /etc/trimslot.env
 | `HOLD_MINUTES` | `30` | Minutes of the salon's opening time a request holds its slot for the salon to accept or reject |
 | `APP_URL` | `https://yourdomain.in` | Used for the links in emails |
 | `MAIL_PROVIDER` | `brevo` | `console` only prints emails in the log (testing) |
-| `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME` | from Brevo, e.g. `bookings@yourdomain.in`, `Kyoo` | Sign-in codes and booking emails |
+| `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME` | from Brevo, e.g. `bookings@yourdomain.in`, `Ykyoo` | Sign-in codes and booking emails |
 
 ### Email for invite booking (Brevo)
 
@@ -59,7 +59,7 @@ sudo nano /etc/trimslot.env
    - **SPF**: add `include:spf.brevo.com` to your SPF TXT record (only one SPF record per domain, e.g. `v=spf1 include:spf.brevo.com ~all`),
    - **DMARC** (recommended): TXT `_dmarc` → `v=DMARC1; p=none; rua=mailto:you@yourdomain.in`.
    Wait until Brevo shows the domain as authenticated (can take a few hours). Without this, codes land in spam.
-3. **Senders → Add a sender**: `bookings@yourdomain.in`, name `Kyoo`. Put the same address in `MAIL_FROM`.
+3. **Senders → Add a sender**: `bookings@yourdomain.in`, name `Ykyoo`. Put the same address in `MAIL_FROM`.
 4. **SMTP & API → API keys → Generate**: copy it into `BREVO_API_KEY` (it's shown only once). Keep it only in `/etc/trimslot.env`.
 5. Restart the app and sign in through a salon's link with your own email: the code should arrive within a minute.
 

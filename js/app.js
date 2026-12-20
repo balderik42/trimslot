@@ -158,7 +158,7 @@ function alertsPrompt(label) {
   const s = alertsStatus();
   if (s === 'off') return `<button class="btn ghost block mt16" data-act="enableAlerts">${ic('bell', 'sm')} ${label}</button>`;
   if (s === 'ios-install') return `<button class="btn ghost block mt16" data-act="iosHelp">${ic('bell', 'sm')} ${label}</button>`;
-  if (s === 'blocked') return '<p class="xs muted mt12" style="text-align:center">Alerts are blocked for Kyoo in your browser settings.</p>';
+  if (s === 'blocked') return '<p class="xs muted mt12" style="text-align:center">Alerts are blocked for Ykyoo in your browser settings.</p>';
   return '';
 }
 function legalMenuItems() {
@@ -178,7 +178,7 @@ function iosInstallSheet() {
     <ol class="steps-list">
       <li>Tap the <b>Share</b> button in Safari (square with an arrow).</li>
       <li>Choose <b>Add to Home Screen</b>, then <b>Add</b>.</li>
-      <li>Open <b>Kyoo</b> from your Home Screen and turn on alerts.</li>
+      <li>Open <b>Ykyoo</b> from your Home Screen and turn on alerts.</li>
     </ol>
     <button class="btn block mt16" data-act="closeSheet">Got it</button>`;
 }
@@ -368,34 +368,32 @@ function tabbar(mode, active) {
   return `<nav class="tabbar">${tabs.map(([k, i, l, h]) => `<a class="tab ${k === active ? 'on' : ''}" href="${h}">${ic(i)}${l}${k === 'bookings' && up ? `<span class="badge">${up}</span>` : ''}</a>`).join('')}</nav>`;
 }
 
-/* ---- Kyoo logo: copied exactly from Dilshad's master file "Kyoo logo.svg" (9 Dec 2026).
-   Lime #BCFA11 on black; on light backgrounds the whole logo is black.
-   Regenerate the pieces with scripts/make-logo-files.js; the K is also in scripts/make-icons.js. ---- */
-// K mark: three lime pieces, in a 389.8 × 291.1 box
-const K_POLYS = ['0,62.6 69,0 134.8,0 134.8,82.3 0,202.9', '0,237.6 268.7,0 384.3,0 56.2,291.1 0,291.1', '174.6,207.9 244.5,147.6 389.8,291.1 260.9,291.1'];
-const kShape = fill => K_POLYS.map(p => '<polygon points="' + p + '" fill="' + fill + '"/>').join('');
-// KYOO wordmark in a 966 × 160 box (clip ids made unique per copy so several logos can share a page)
+/* ---- Ykyoo logo: copied from the final logo files (ykyoo-logo/final, 20 Dec 2026).
+   White Y with a short leg on an indigo tile (#5A49F2 → #3D2BD6), a small orange dot (#FF8A1E) with a white tick,
+   and the lowercase "ykyoo" name in Inter SemiBold (drawn as outlines so it looks the same on every phone).
+   The app icons are drawn from the same shapes by scripts/make-icons.js: change both together. ---- */
+const Y_SYMBOL = '<g transform="translate(0 4.5)"><path d="M29 17L50 43L71 17M50 43L50 52" fill="none" stroke="#FFFFFF" stroke-width="11.5" stroke-linecap="round" stroke-linejoin="round"/>'
+  + '<circle cx="50" cy="69.25" r="10.5" fill="#FF8A1E"/><path d="M45.1 69.6L48.6 73.1L55.25 65.75" fill="none" stroke="#FFFFFF" stroke-width="2.94" stroke-linecap="round" stroke-linejoin="round"/></g>';
+// "ykyoo" name: 392 × 131 units, top-left at (509.2, 103.1) in the master file
+const Y_WORD = 'M515.2109375 232.275390625C517.603515625 233.232421875 522.046875 234.12109375 527.10546875 234.12109375C540.9140625 234.12109375 548.775390625 227.080078125 553.423828125 214.84375L586.236328125 128.57421875H567.4375L553.013671875 170.13671875C550.7578125 176.69921875 549.048828125 183.330078125 547.33984375 190.029296875C545.8359375 183.330078125 544.33203125 176.767578125 542.14453125 170.13671875L528.19921875 128.57421875H509.1953125L538.04296875 205.2734375L536.94921875 210.126953125C535.103515625 218.876953125 529.498046875 221.064453125 521.5 218.9453125L519.380859375 218.3984375ZM594.8359375 205.0H612.609375V179.296875L619.171875 172.255859375L642.755859375 205.0H664.083984375L632.70703125 161.591796875L662.306640625 128.57421875H641.45703125L613.908203125 159.404296875H612.609375V103.14453125H594.8359375ZM670.291015625 232.275390625C672.68359375 233.232421875 677.126953125 234.12109375 682.185546875 234.12109375C695.994140625 234.12109375 703.85546875 227.080078125 708.50390625 214.84375L741.31640625 128.57421875H722.517578125L708.09375 170.13671875C705.837890625 176.69921875 704.12890625 183.330078125 702.419921875 190.029296875C700.916015625 183.330078125 699.412109375 176.767578125 697.224609375 170.13671875L683.279296875 128.57421875H664.275390625L693.123046875 205.2734375L692.029296875 210.126953125C690.18359375 218.876953125 684.578125 221.064453125 676.580078125 218.9453125L674.4609375 218.3984375ZM783.0703125 206.572265625C805.35546875 206.572265625 819.642578125 190.712890625 819.642578125 167.197265625C819.642578125 143.408203125 805.35546875 127.6171875 783.0703125 127.6171875C760.78515625 127.6171875 746.56640625 143.408203125 746.56640625 167.197265625C746.56640625 190.712890625 760.78515625 206.572265625 783.0703125 206.572265625ZM783.0703125 192.1484375C770.697265625 192.1484375 764.681640625 181.07421875 764.681640625 167.12890625C764.681640625 153.046875 770.697265625 142.041015625 783.0703125 142.041015625C795.51171875 142.041015625 801.595703125 153.046875 801.595703125 167.12890625C801.595703125 181.07421875 795.51171875 192.1484375 783.0703125 192.1484375ZM864.814453125 206.572265625C887.099609375 206.572265625 901.38671875 190.712890625 901.38671875 167.197265625C901.38671875 143.408203125 887.099609375 127.6171875 864.814453125 127.6171875C842.529296875 127.6171875 828.310546875 143.408203125 828.310546875 167.197265625C828.310546875 190.712890625 842.529296875 206.572265625 864.814453125 206.572265625ZM864.814453125 192.1484375C852.44140625 192.1484375 846.42578125 181.07421875 846.42578125 167.12890625C846.42578125 153.046875 852.44140625 142.041015625 864.814453125 142.041015625C877.255859375 142.041015625 883.33984375 153.046875 883.33984375 167.12890625C883.33984375 181.07421875 877.255859375 192.1484375 864.814453125 192.1484375Z';
 let logoN = 0;
-const kyooWord = fill => { const n = ++logoN; return '<g><clipPath id="kq' + n + '"><rect width="230" height="160"/></clipPath><g clip-path="url(#kq' + n + ')" stroke="' + fill + '" stroke-width="48" fill="none"><path d="M24 0V160"/><path d="M24 110L200-20"/><path d="M92 64L220 182"/></g></g>'
-  + '<g><clipPath id="yq' + n + '"><rect x="254" width="236" height="160"/></clipPath><g clip-path="url(#yq' + n + ')" stroke="' + fill + '" stroke-width="48" fill="none"><path d="M248-22L372 92L496-22"/></g><rect x="348" y="84" width="48" height="76" fill="' + fill + '"/></g>'
-  + '<path fill="' + fill + '" fill-rule="evenodd" d="M568 0H676Q728 0 728 52V108Q728 160 676 160H568Q516 160 516 108V52Q516 0 568 0ZM580 48H664Q680 48 680 64V96Q680 112 664 112H580Q564 112 564 96V64Q564 48 580 48Z"/>'
-  + '<path fill="' + fill + '" fill-rule="evenodd" d="M806 0H914Q966 0 966 52V108Q966 160 914 160H806Q754 160 754 108V52Q754 0 806 0ZM818 48H902Q918 48 918 64V96Q918 112 902 112H818Q802 112 802 96V64Q802 48 818 48Z"/>'; };
-/** Small logo. withK = lime K beside the KYOO name (headers), with a wide gap so it doesn't read "KKYOO".
-    dark = on black (lime K, white name). Without the K: the name only (ticket). */
-const kyooLogo = (h = 34, dark = false, withK = false) => {
-  const word = kyooWord(dark ? '#FFFFFF' : '#000000');
-  if (!withK) return '<svg class="logo" viewBox="0 0 966 160" height="' + h + '" role="img" aria-label="Kyoo">' + word + '</svg>';
-  // on black: lime K beside white name. On light screens: lime K on a black tile (like the app icon) beside the black name,
-  // because lime straight on a light background is almost invisible.
-  if (dark) return '<svg class="logo" viewBox="0 0 1324 200" height="' + h + '" role="img" aria-label="Kyoo"><g transform="scale(' + (200 / 291.1).toFixed(4) + ')">' + kShape('#BCFA11') + '</g><g transform="translate(358 20)">' + word + '</g></svg>';
-  return '<svg class="logo" viewBox="0 0 1286 260" height="' + h + '" role="img" aria-label="Kyoo"><rect width="260" height="260" rx="64" fill="#000"/><g transform="translate(30 55.3) scale(.5131)">' + kShape('#BCFA11') + '</g><g transform="translate(320 50)">' + word + '</g></svg>';
+/** The app-icon tile (100 × 100 units) with its own gradient id, so several logos can share a page. */
+const yTile = () => { const n = ++logoN; return '<defs><linearGradient id="yg' + n + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5A49F2"/><stop offset="1" stop-color="#3D2BD6"/></linearGradient></defs>'
+  + '<rect width="100" height="100" rx="23" fill="url(#yg' + n + ')"/>' + Y_SYMBOL; };
+const yWord = fill => '<path transform="translate(-509.2 -103.1)" fill="' + fill + '" d="' + Y_WORD + '"/>';
+/** Small logo: the tile beside the ykyoo name (headers). dark = on a dark background (white name).
+    nameOnly = the name without the tile (ticket). */
+const ykyooLogo = (h = 34, dark = false, nameOnly = false) => {
+  const word = yWord(dark ? '#FFFFFF' : '#14142B');
+  if (nameOnly) return '<svg class="logo" viewBox="0 0 393 132" height="' + h + '" role="img" aria-label="Ykyoo">' + word + '</svg>';
+  return '<svg class="logo" viewBox="0 0 560 132" height="' + h + '" role="img" aria-label="Ykyoo"><g transform="scale(1.31)">' + yTile() + '</g><g transform="translate(167 0)">' + word + '</g></svg>';
 };
-/** App-icon style mark: lime K on a black tile. */
-const kyooMark = () => '<svg class="logo" viewBox="0 0 100 100" role="img" aria-label="Kyoo"><rect width="100" height="100" rx="22" fill="#000"/><g transform="translate(16 24.6) scale(.1744)">' + kShape('#BCFA11') + '</g></svg>';
-/** The full master logo for the welcome screen (on black): K above KYOO, tagline, lime bar.
-    Drawn inline (not a separate image file) so it always shows; positions are the master file's. */
-const LOGO_TAGLINE = '<path transform="translate(247.9,732)" d="M13.18359375 0.46875C20.3515625 0.46875 24.7265625 -2.98828125 24.7265625 -8.59375C24.7265625 -12.96875 21.97265625 -15.52734375 15.76171875 -16.8359375L12.96875 -17.44140625C9.39453125 -18.22265625 7.94921875 -19.21875 7.94921875 -21.015625C7.94921875 -23.14453125 10.0390625 -24.62890625 13.0078125 -24.62890625C16.1328125 -24.62890625 18.18359375 -22.9296875 18.3984375 -20.17578125H24.0234375C23.84765625 -26.03515625 19.6875 -29.5703125 12.98828125 -29.5703125C6.3671875 -29.5703125 1.93359375 -26.015625 1.93359375 -20.72265625C1.93359375 -16.5625 4.7265625 -13.88671875 10.48828125 -12.63671875L13.5546875 -11.97265625C17.24609375 -11.171875 18.76953125 -10.078125 18.76953125 -8.203125C18.76953125 -5.9375 16.5625 -4.47265625 13.22265625 -4.47265625C9.4921875 -4.47265625 7.24609375 -6.34765625 7.16796875 -9.55078125H1.3671875C1.3671875 -3.22265625 5.72265625 0.46875 13.18359375 0.46875ZM42.66171875 0.0H48.67734375V-8.0078125L52.525 -12.48046875L60.74765625 0.0H67.68125L56.48984375 -16.5234375L67.38828125 -29.1015625H60.18125L52.99375 -20.703125C51.5484375 -18.96484375 50.103125 -17.24609375 48.67734375 -15.52734375V-29.1015625H42.66171875ZM90.49921875 -29.1015625H84.48359375V0.0H90.49921875ZM109.23515624999999 0.0H115.25078124999999V-10.0H120.64140624999999C127.18437499999999 -10.0 131.3640625 -13.69140625 131.3640625 -19.55078125C131.3640625 -25.41015625 127.26249999999999 -29.1015625 120.71953124999999 -29.1015625H109.23515624999999ZM115.25078124999999 -15.0390625V-24.0625H120.32890624999999C123.51249999999999 -24.0625 125.48515624999999 -22.32421875 125.48515624999999 -19.55078125C125.48515624999999 -16.77734375 123.51249999999999 -15.0390625 120.32890624999999 -15.0390625ZM170.57421875 -23.9453125H179.40234375V0.0H185.41796875V-23.9453125H194.2265625V-29.1015625H170.57421875ZM211.6734375 0.0H217.6890625V-12.265625H230.05234375V0.0H236.0484375V-29.1015625H230.05234375V-17.421875H217.6890625V-29.1015625H211.6734375ZM254.80390625 0.0H275.6828125V-5.15625H260.81953125V-12.1875H274.56953125V-17.20703125H260.81953125V-23.9453125H275.6828125V-29.1015625H254.80390625ZM322.31484374999997 0.0H329.05312499999997L333.15468749999997 -15.87890625C333.52578124999997 -17.3046875 333.85781249999997 -18.90625 334.24843749999997 -20.7421875C334.63906249999997 -18.90625 334.99062499999997 -17.3046875 335.34218749999997 -15.87890625L339.48281249999997 0.0H346.18203124999997L354.01406249999997 -29.1015625H347.58828124999997L344.17031249999997 -14.6484375C343.60390624999997 -12.109375 343.07656249999997 -9.5703125 342.58828124999997 -7.05078125C342.08046874999997 -9.5703125 341.51406249999997 -12.109375 340.90859374999997 -14.6484375L337.33437499999997 -29.1015625H331.20156249999997L327.58828124999997 -14.6484375C326.98281249999997 -12.08984375 326.41640624999997 -9.53125 325.90859374999997 -6.97265625C325.42031249999997 -9.53125 324.89296874999997 -12.08984375 324.32656249999997 -14.6484375L320.90859374999997 -29.1015625H314.50234374999997ZM368.76562499999994 0.0H375.24999999999994L377.35937499999994 -6.34765625H388.23828124999994L390.26953124999994 0.0H396.92968749999994L386.71484374999994 -29.1015625H378.98046874999994ZM378.98046874999994 -11.15234375 379.97656249999994 -14.16015625C380.91406249999994 -17.12890625 381.81249999999994 -20.09765625 382.86718749999994 -23.7109375C383.90234374999994 -20.09765625 384.80078124999994 -17.12890625 385.69921874999994 -14.16015625L386.67578124999994 -11.15234375ZM419.7085937499999 -29.1015625H413.6929687499999V0.0H419.7085937499999ZM437.1554687499999 -23.9453125H445.9835937499999V0.0H451.9992187499999V-23.9453125H460.8078124999999V-29.1015625H437.1554687499999ZM480.9695312499999 0.3515625C482.8249999999999 0.3515625 484.2898437499999 -1.11328125 484.2898437499999 -2.96875C484.2898437499999 -4.8046875 482.8249999999999 -6.2890625 480.9695312499999 -6.2890625C479.1335937499999 -6.2890625 477.6687499999999 -4.8046875 477.6687499999999 -2.96875C477.6687499999999 -1.11328125 479.1335937499999 0.3515625 480.9695312499999 0.3515625Z" fill="#FFFFFF"/><path transform="translate(767.7,732)" d="M14.94140625 0.46875C22.7734375 0.46875 28.671875 -5.2734375 28.671875 -14.53125C28.671875 -23.80859375 22.7734375 -29.5703125 14.94140625 -29.5703125C7.109375 -29.5703125 1.23046875 -23.80859375 1.23046875 -14.53125C1.23046875 -5.3125 7.109375 0.46875 14.94140625 0.46875ZM14.94140625 -4.84375C10.44921875 -4.84375 7.28515625 -8.359375 7.28515625 -14.53125C7.28515625 -20.7421875 10.44921875 -24.2578125 14.94140625 -24.2578125C19.43359375 -24.2578125 22.6171875 -20.7421875 22.6171875 -14.53125C22.6171875 -8.359375 19.43359375 -4.84375 14.94140625 -4.84375ZM52.290625 0.0H59.02890625L63.13046875 -15.87890625C63.5015625 -17.3046875 63.83359375 -18.90625 64.22421875 -20.7421875C64.61484375 -18.90625 64.96640625 -17.3046875 65.31796875 -15.87890625L69.45859375 0.0H76.1578125L83.98984375 -29.1015625H77.5640625L74.14609375 -14.6484375C73.5796875 -12.109375 73.05234375 -9.5703125 72.5640625 -7.05078125C72.05625 -9.5703125 71.48984375 -12.109375 70.884375 -14.6484375L67.31015625 -29.1015625H61.17734375L57.5640625 -14.6484375C56.95859375 -12.08984375 56.3921875 -9.53125 55.884375 -6.97265625C55.39609375 -9.53125 54.86875 -12.08984375 54.30234375 -14.6484375L50.884375 -29.1015625H44.478125ZM100.73359375 0.0H106.74921875V-13.49609375C106.74921875 -14.74609375 106.7296875 -17.2265625 106.6125 -20.2734375C108.253125 -17.32421875 109.7375 -14.8046875 110.57734375 -13.4765625L119.05390625 0.0H125.4015625V-29.1015625H119.40546875V-14.70703125C119.40546875 -13.4765625 119.425 -11.07421875 119.503125 -8.828125C118.35078125 -10.91796875 117.10078125 -13.125 116.4171875 -14.21875L107.06171875 -29.1015625H100.73359375ZM175.90078125 0.0H181.76015625V-10.87890625L192.365625 -29.1015625H185.51015625L180.725 -20.37109375C180.08046875 -19.19921875 179.45546875 -18.02734375 178.86953125 -16.85546875C178.24453125 -18.02734375 177.61953125 -19.19921875 176.95546875 -20.37109375L172.0140625 -29.1015625H165.11953125L175.90078125 -10.87890625ZM221.8828125 0.46875C229.71484375 0.46875 235.61328125 -5.2734375 235.61328125 -14.53125C235.61328125 -23.80859375 229.71484375 -29.5703125 221.8828125 -29.5703125C214.05078125 -29.5703125 208.171875 -23.80859375 208.171875 -14.53125C208.171875 -5.3125 214.05078125 0.46875 221.8828125 0.46875ZM221.8828125 -4.84375C217.390625 -4.84375 214.2265625 -8.359375 214.2265625 -14.53125C214.2265625 -20.7421875 217.390625 -24.2578125 221.8828125 -24.2578125C226.375 -24.2578125 229.55859375 -20.7421875 229.55859375 -14.53125C229.55859375 -8.359375 226.375 -4.84375 221.8828125 -4.84375ZM265.32578125 0.46875C272.59140625 0.46875 277.31796875 -3.84765625 277.31796875 -10.13671875V-29.1015625H271.4390625V-10.625C271.4390625 -7.1875 269.03671875 -4.7265625 265.32578125 -4.7265625C261.634375 -4.7265625 259.23203125 -7.20703125 259.23203125 -10.625V-29.1015625H253.353125V-10.13671875C253.353125 -3.828125 258.06015625 0.46875 265.32578125 0.46875ZM295.97578125 0.0H301.99140625V-10.17578125H307.26484375C307.284375 -10.17578125 307.30390625 -10.17578125 307.3234375 -10.17578125L312.4796875 0.0H318.925L313.08515625 -11.30859375C316.346875 -12.8125 318.28046875 -15.703125 318.28046875 -19.55078125C318.28046875 -25.41015625 314.17890625 -29.1015625 307.61640625 -29.1015625H295.97578125ZM301.99140625 -15.0V-24.1015625H307.2453125C310.42890625 -24.1015625 312.4015625 -22.32421875 312.4015625 -19.55078125C312.4015625 -16.77734375 310.42890625 -15.0 307.26484375 -15.0ZM358.07656249999997 -23.9453125H366.90468749999997V0.0H372.92031249999997V-23.9453125H381.72890624999997V-29.1015625H358.07656249999997ZM405.19140624999994 -29.1015625H399.17578124999994V0.0H405.19140624999994ZM423.9273437499999 0.0H429.8257812499999V-13.828125C429.8257812499999 -15.76171875 429.7281249999999 -19.0234375 429.6499999999999 -22.109375C430.6460937499999 -18.84765625 431.6226562499999 -15.625 432.2281249999999 -13.828125L437.2085937499999 0.0H442.0914062499999L447.0132812499999 -13.828125C447.6382812499999 -15.68359375 448.6539062499999 -19.12109375 449.6499999999999 -22.51953125C449.5718749999999 -19.31640625 449.4546874999999 -15.859375 449.4546874999999 -13.828125V0.0H455.3335937499999V-29.1015625H446.5640624999999L441.8179687499999 -15.546875C441.2906249999999 -13.828125 440.3726562499999 -10.76171875 439.6695312499999 -8.26171875C438.9664062499999 -10.76171875 438.0484374999999 -13.828125 437.5015624999999 -15.546875L432.6968749999999 -29.1015625H423.9273437499999ZM474.0890624999999 0.0H494.9679687499999V-5.15625H480.1046874999999V-12.1875H493.8546874999999V-17.20703125H480.1046874999999V-23.9453125H494.9679687499999V-29.1015625H474.0890624999999ZM515.5203124999998 0.3515625C517.3757812499998 0.3515625 518.8406249999998 -1.11328125 518.8406249999998 -2.96875C518.8406249999998 -4.8046875 517.3757812499998 -6.2890625 515.5203124999998 -6.2890625C513.6843749999998 -6.2890625 512.2195312499998 -4.8046875 512.2195312499998 -2.96875C512.2195312499998 -1.11328125 513.6843749999998 0.3515625 515.5203124999998 0.3515625Z" fill="#BCFA11"/><rect x="650.0" y="790" width="236" height="12" fill="#BCFA11"/>';
-const kyooLockup = () => '<svg class="lockup" viewBox="220 80 1096 750" role="img" aria-label="Kyoo. Skip the wait. Own your time."><g transform="translate(573.1 110)">' + kShape('#BCFA11') + '</g><g transform="translate(294.7 455) scale(0.98)">' + kyooWord('#FFFFFF') + '</g>' + LOGO_TAGLINE + '</svg>';
+/** App-icon style mark: the Y on its indigo tile. */
+const ykyooMark = () => '<svg class="logo" viewBox="0 0 100 100" role="img" aria-label="Ykyoo">' + yTile() + '</svg>';
+/** Welcome screen (on the dark background): tile above the white ykyoo name, tagline under it. */
+const YKYOO_TAGLINE = 'Book salons, drivers, cars &amp; carriers';
+const ykyooLockup = () => '<svg class="lockup" viewBox="0 0 393 350" role="img" aria-label="Ykyoo"><g transform="translate(106.5 0) scale(1.8)">' + yTile() + '</g>'
+  + '<g transform="translate(0 216)">' + yWord('#FFFFFF') + '</g></svg><p class="lockup-tag">' + YKYOO_TAGLINE + '</p>';
 
 /* =========================================================
    VIEWS – common
@@ -404,7 +402,7 @@ const kyooLockup = () => '<svg class="lockup" viewBox="220 80 1096 750" role="im
 function codeBoxHTML(msg = '', title = "Book with your salon's code") {
   return `<form class="code-box" data-form="salonCode">
     <h3>${esc(title)}</h3>
-    <p>Ask your salon for their 6-digit Kyoo code, then type it here.</p>
+    <p>Ask your salon for their 6-digit Ykyoo code, then type it here.</p>
     ${msg ? `<p class="code-err">${esc(msg)}</p>` : ''}
     <div class="code-row"><input class="input code-input" name="code" maxlength="9" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="e.g. 482913" required/>
     <button class="btn" type="submit">Go ${ic('right', 'sm')}</button></div>
@@ -412,7 +410,7 @@ function codeBoxHTML(msg = '', title = "Book with your salon's code") {
 }
 function viewLanding() {
   return `<div class="landing">
-    ${kyooLockup()}
+    ${ykyooLockup()}
     <div class="hero">
       <h1>Your chair is <span>ready</span> when you are.</h1>
       <p>Find the nearest salon, pick your favourite barber and lock a slot in 3 taps. No more waiting in queues.</p>
@@ -420,7 +418,7 @@ function viewLanding() {
     </div>
     ${cfg.customersOpen ? `<button class="role-card primary" data-act="setMode" data-mode="customer">
       <span class="ic">💇</span><span class="grow"><h3>Book an appointment</h3><p>Find salons near you, choose services & book a slot</p></span>${ic('right')}
-    </button>` : cfg.inviteBooking ? '' : `<div class="role-card soon"><span class="ic">💇</span><span class="grow"><h3>Booking opens soon</h3><p>Salons in Kondotty are joining Kyoo now. Customer booking starts shortly.</p></span></div>`}
+    </button>` : cfg.inviteBooking ? '' : `<div class="role-card soon"><span class="ic">💇</span><span class="grow"><h3>Booking opens soon</h3><p>Salons in Kondotty are joining Ykyoo now. Customer booking starts shortly.</p></span></div>`}
     ${cfg.inviteBooking && !cfg.customersOpen ? `<button class="role-card primary" data-act="setMode" data-mode="k">
       <span class="ic">💇</span><span class="grow"><h3>Book at my salon</h3><p>Sign in with your email, add your salon with its code and book a time</p></span>${ic('right')}
     </button>` : ''}
@@ -440,7 +438,7 @@ function viewExplore() {
   const unread = unreadCount();
   return `<div class="screen">
     <div class="topbar home-top">
-      <a class="home-logo" href="#/c/explore" aria-label="Kyoo home">${kyooLogo(28, false, true)}</a>
+      <a class="home-logo" href="#/c/explore" aria-label="Ykyoo home">${ykyooLogo(28)}</a>
       <div class="row">
         ${ui.user ? `<button class="icon-btn bell" data-act="openNotes" aria-label="Notifications">${ic('bell')}${unread ? `<span class="dot-badge">${unread}</span>` : ''}</button>` : ''}
         <a href="#/c/profile">${avatar(ui.user?.name || 'Guest', 'sm')}</a>
@@ -493,7 +491,7 @@ function salonListHTML() {
   const head = `<div class="section-head"><h2>${ui.loc ? 'Salons near you' : 'Popular salons'}</h2><span>${list.length} found</span></div>`;
   if (!list.length) return head + `<div class="empty"><div class="e">🔍</div><h3>No salons found</h3><p>Try a different search, filter or location.</p></div>`;
   const far = list[0].d != null && list[0].d > 50 && !st.search;
-  return head + (far ? `<div class="banner" style="margin:0 0 14px">${ic('pin')}<span>No salons on Kyoo within 50 km yet. Showing the nearest ones.</span></div>` : '') + list.map(({ s, d, r }) => salonCard(s, d, r)).join('');
+  return head + (far ? `<div class="banner" style="margin:0 0 14px">${ic('pin')}<span>No salons on Ykyoo within 50 km yet. Showing the nearest ones.</span></div>` : '') + list.map(({ s, d, r }) => salonCard(s, d, r)).join('');
 }
 const coverImg = s => s.photo ? `;--img:url('${s.photo}')` : '';
 function salonCard(s, d, r) {
@@ -751,7 +749,7 @@ function viewMySalons() {
       <div class="sc-body"><div class="row between"><h3 class="ellipsis">${esc(s.name)}</h3><button class="mini-btn" data-act="removeSalon" data-id="${s.id}" aria-label="Remove">${ic('x', 'sm')}</button></div>
         <p class="muted small mt8 ellipsis">${esc(s.area)}, ${esc(s.city)}</p>
         <div class="row between mt12"><span class="muted small">Tap to book</span><span class="btn sm">Book</span></div></div>
-    </article>`).join('')}` : `<div class="empty" style="padding-top:10px"><div class="e">💈</div><h3>No salons yet</h3><p>Ask your salon for their 6-digit Kyoo code and add it below.</p></div>`}
+    </article>`).join('')}` : `<div class="empty" style="padding-top:10px"><div class="e">💈</div><h3>No salons yet</h3><p>Ask your salon for their 6-digit Ykyoo code and add it below.</p></div>`}
     ${codeBoxHTML('', salons.length ? 'Add another salon' : 'Add your salon')}
   </div>`;
 }
@@ -761,7 +759,7 @@ function myBookingRow(b) {
     <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.salonName)} · ${timeLabel(b.start)}</h4><p class="ellipsis">${svcNames(b)} · ${esc(b.barberName)}</p></div>
     <span class="status ${waiting ? 'requested' : 'confirmed'}">${waiting ? 'Waiting' : 'Confirmed'}</span></div>`;
 }
-function viewInviteLoading() { return `<div class="splash">${kyooMark()}<div class="spinner"></div></div>`; }
+function viewInviteLoading() { return `<div class="splash">${ykyooMark()}<div class="spinner"></div></div>`; }
 function viewInviteGone(msg) {
   return `<div class="screen no-tab"><div class="pagebar"><button class="icon-btn" data-act="go" data-href="#/">${ic('back')}</button></div>
     <div class="empty" style="margin-top:4vh"><div class="e">🔎</div><h3>That code didn't work</h3>
@@ -842,7 +840,7 @@ function viewSuccess(id) {
     <div class="check-ring">${ic('check')}</div>
     <h1>Booking confirmed!</h1><p>See you soon, ${esc(b.customerName.split(' ')[0])} ✨</p>
     <div class="ticket">
-      <div class="t-top"><div class="row between"><small>${dateLabel(b.date)}</small><span class="t-logo">${kyooLogo(15, true)}</span></div><h3>${timeLabel(b.start)} – ${timeLabel(b.start + b.duration)}</h3></div>
+      <div class="t-top"><div class="row between"><small>${dateLabel(b.date)}</small><span class="t-logo">${ykyooLogo(15, true, true)}</span></div><h3>${timeLabel(b.start)} – ${timeLabel(b.start + b.duration)}</h3></div>
       <div class="t-body">
         <div class="row">${barberAvatar(br, 'sm')}<div class="grow"><b>${esc(s.name)}</b><div class="small muted">with ${esc(b.barberName)}</div></div></div>
         <div class="summary mt16" style="margin-bottom:0">
@@ -947,7 +945,7 @@ function viewCustomerProfile() {
     <div class="card" style="padding:4px 16px">
       ${u ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>` : ''}
       ${u ? alertsMenuItem() : ''}
-      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Kyoo admin</span>${ic('right', 'sm')}</button>` : ''}
+      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Ykyoo admin</span>${ic('right', 'sm')}</button>` : ''}
       <button class="menu-item" data-act="openLocation"><span class="mi">${ic('pin', 'sm')}</span><span class="grow">Location: ${esc(ui.loc?.label || 'Not set')}</span>${ic('right', 'sm')}</button>
       ${u ? '' : `<button class="menu-item" data-act="setMode" data-mode="owner"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">Salon owner / barber login</span>${ic('right', 'sm')}</button>`}
       ${legalMenuItems()}
@@ -1000,7 +998,7 @@ function viewEmailOnShop() {
 function viewOwnerLogin() {
   const dev = getDevice();
   const head = `<div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
-    <div class="brand">${kyooLogo(28, false, true)}<span class="biz">for Business</span></div>`;
+    <div class="brand">${ykyooLogo(28)}<span class="biz">for Business</span></div>`;
   const demo = cfg.demoPhone ? `<div class="grid2"><button class="btn outline" data-act="demoLogin" data-phone="${cfg.demoPhone}">💈 Demo owner</button><button class="btn outline" data-act="demoLogin" data-barber="1">✂️ Demo barber</button></div><p class="hint center">Demo logins work in test mode only</p>` : '';
   if (dev && !st.usePassword) return `<div class="screen no-tab">${head}
     <h1 class="greet mt24">Welcome back${dev.name ? `, <span>${esc(dev.name.split(' ')[0])}</span>` : ''}</h1>
@@ -1009,10 +1007,10 @@ function viewOwnerLogin() {
       <button class="btn block mt8" type="submit">Sign in ${ic('right', 'sm')}</button></form>
       <button class="link block center mt16" data-act="usePassword">Forgot PIN or not you? Sign in with password</button></div>
     ${demo}</div>`;
-  const reg = false;   // salons are added by Kyoo – no sign-up here
+  const reg = false;   // salons are added by Ykyoo – no sign-up here
   return `<div class="screen no-tab">${head}
     <h1 class="greet mt24">Sign in to <span>your salon</span></h1>
-    <p class="muted mt12" style="line-height:1.5">Owners: use the mobile number and password Kyoo gave you. Barbers: use the password your salon owner gave you. After the first time, you only need your PIN.</p>
+    <p class="muted mt12" style="line-height:1.5">Owners: use the mobile number and password Ykyoo gave you. Barbers: use the password your salon owner gave you. After the first time, you only need your PIN.</p>
     <div class="card mt24">
       ${reg ? `<form data-form="pwRegister" class="mt16">
         <div class="field"><label>Your name</label><input class="input" name="name" required maxlength="40" autocomplete="name" placeholder="e.g. Rahul Sharma"/></div>
@@ -1025,36 +1023,36 @@ function viewOwnerLogin() {
         <div class="field"><label>Mobile number</label><div class="phone-wrap"><span>+91</span><input name="phone" inputmode="numeric" maxlength="10" autocomplete="username" required placeholder="10-digit mobile"/></div></div>
         ${PW_INPUT('password', 'Password')}
         <button class="btn block mt8" type="submit">Sign in ${ic('right', 'sm')}</button>
-        <p class="hint center mt8">Forgot your password? Barbers: ask your salon owner. Owners: contact Kyoo support.</p>
-        <p class="hint center mt8">Want your salon on Kyoo? Contact the Kyoo team – we set it up for you.</p>
+        <p class="hint center mt8">Forgot your password? Barbers: ask your salon owner. Owners: contact Ykyoo support.</p>
+        <p class="hint center mt8">Want your salon on Ykyoo? Contact the Ykyoo team – we set it up for you.</p>
       </form>`}
     </div>
     ${dev ? `<button class="link block center mt16" data-act="usePin">Back to PIN sign-in</button>` : ''}
     ${demo}</div>`;
 }
-/** Signed in, but this number isn't linked to a salon (salons are added by Kyoo). */
+/** Signed in, but this number isn't linked to a salon (salons are added by Ykyoo). */
 function viewNoSalon() {
   return `<div class="screen no-tab"><div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
     <div class="empty" style="margin-top:8vh"><div class="e">💈</div><h3>No salon on this number</h3>
-    <p>+91 ${esc(ui.user.phone || '')} isn't linked to a salon on Kyoo.</p>
-    <p class="mt8"><b>Barbers:</b> ask your salon owner to add this number to your barber profile and give you a password.<br/><b>Salon owners:</b> contact the Kyoo team – we add your salon for you.</p>
+    <p>+91 ${esc(ui.user.phone || '')} isn't linked to a salon on Ykyoo.</p>
+    <p class="mt8"><b>Barbers:</b> ask your salon owner to add this number to your barber profile and give you a password.<br/><b>Salon owners:</b> contact the Ykyoo team – we add your salon for you.</p>
     <button class="btn mt16" data-act="shopSignOut">Sign out</button></div></div>`;
 }
-/** First sign-in with a password Kyoo set: the owner chooses their own. */
+/** First sign-in with a password Ykyoo set: the owner chooses their own. */
 function viewNewPassword() {
   return `<div class="screen no-tab">
-    <div class="brand mt16">${kyooLogo(28, false, true)}<span class="biz">for Business</span></div>
+    <div class="brand mt16">${ykyooLogo(28)}<span class="biz">for Business</span></div>
     <h1 class="greet mt24">Choose your <span>own password</span></h1>
-    <p class="muted mt12" style="line-height:1.5">Kyoo gave you a first password. Choose your own now – only you will know it.</p>
+    <p class="muted mt12" style="line-height:1.5">Ykyoo gave you a first password. Choose your own now – only you will know it.</p>
     <div class="card mt24"><form data-form="firstPassword">
-      ${st.tempPw ? '' : PW_INPUT('current', 'Password Kyoo gave you')}
+      ${st.tempPw ? '' : PW_INPUT('current', 'Password Ykyoo gave you')}
       ${PW_INPUT('newPw', 'New password', true)}${PW_INPUT('newPw2', 'Type it again', true)}
       <button class="btn block mt8" type="submit">Save and continue ${ic('right', 'sm')}</button></form></div></div>`;
 }
 /** After a password sign-in: choose the PIN for this phone. */
 function viewSetPin() {
   return `<div class="screen no-tab">
-    <div class="brand mt16">${kyooLogo(28, false, true)}<span class="biz">for Business</span></div>
+    <div class="brand mt16">${ykyooLogo(28)}<span class="biz">for Business</span></div>
     <h1 class="greet mt24">Set your <span>PIN</span></h1>
     <p class="muted mt12" style="line-height:1.5">Next time on this phone, just enter this PIN. No password needed. On another phone you'll use your password once.</p>
     <div class="card mt24"><form data-form="setPin">${PIN_INPUT('newPin', 'PIN (4–6 digits)', 'autofocus')}${PIN_INPUT('newPin2', 'Type the PIN again')}
@@ -1096,7 +1094,7 @@ const pwPair = fd => {
 };
 async function afterShopLogin(r) {
   await loadPublic(); await afterLogin(r);   // own salon last: one waiting for approval isn't in the public list
-  if (r.user.mustChangePassword) { go('#/o/newpw'); render(); return; }   // password from Kyoo: choose your own first
+  if (r.user.mustChangePassword) { go('#/o/newpw'); render(); return; }   // password from Ykyoo: choose your own first
   const dev = getDevice();
   if (dev && dev.userId === r.user.id) return goStaffHome(r);
   go('#/o/setpin'); render();                // first time on this phone (or another person): choose a PIN
@@ -1167,7 +1165,7 @@ function viewOwnerSetup() {
   return `<div class="screen no-tab">
     <div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button><div><h1>Set up your salon</h1><p class="muted small">Step 1 of 2 · then add barbers & services</p></div></div>
     <div class="banner" style="margin:0 0 14px">Are you a barber? Ask your salon owner to add your mobile number (+91 ${esc(ui.user.phone)}) to your barber profile and give you a password, then sign in again.</div>
-    ${ui.isAdmin ? `<button class="btn ghost block" style="margin-bottom:14px" data-act="go" data-href="#/admin">🛡️ Open Kyoo admin</button>` : ''}
+    ${ui.isAdmin ? `<button class="btn ghost block" style="margin-bottom:14px" data-act="go" data-href="#/admin">🛡️ Open Ykyoo admin</button>` : ''}
     <div class="card">${salonForm(null)}</div>
   </div>`;
 }
@@ -1329,7 +1327,7 @@ function viewStaffDashboard() {
       ${me ? `<button class="icon-btn bell" data-act="openNotes" aria-label="Notifications">${ic('bell')}${unreadCount() ? `<span class="dot-badge">${unreadCount()}</span>` : ''}</button>` : ''}
       ${isOwner() ? `<button class="row small bold" data-act="toggleAccepting" title="Accept online bookings"><span class="switch ${s.accepting !== false ? 'on' : ''}"></span></button>` : ''}
     </div>
-    ${s.approved === false ? `<div class="banner">${ic('clock')}<span class="grow"><b>Waiting for approval.</b> Kyoo checks every new salon before customers can see it. Add your barbers and services meanwhile.</span></div>` : ''}
+    ${s.approved === false ? `<div class="banner">${ic('clock')}<span class="grow"><b>Waiting for approval.</b> Ykyoo checks every new salon before customers can see it. Add your barbers and services meanwhile.</span></div>` : ''}
     ${isOwner() && s.accepting === false ? `<div class="banner" style="background:var(--danger-soft);color:var(--danger)">Online bookings are paused. Customers can't see your salon.</div>` : ''}
     ${me && ['off', 'ios-install'].includes(alertsStatus()) ? `<div class="banner">${ic('bell')}<span class="grow">Get a phone alert for every new booking, even when the app is closed.</span><button class="btn sm" data-act="${alertsStatus() === 'off' ? 'enableAlerts' : 'iosHelp'}">Turn on</button></div>` : ''}
     ${noSetup ? `<div class="banner">${ic('zap')}<span class="grow">Add at least one barber and one service so customers can book.</span><button class="btn sm" data-act="go" data-href="#/o/manage">Add</button></div>` : ''}
@@ -1459,7 +1457,7 @@ async function loadAdmin() {
   if (location.hash.startsWith('#/admin')) render();
 }
 /* =========================================================
-   Kyoo dashboard (#/admin) – for the Kyoo team: numbers, salons, customers, add a salon
+   Ykyoo dashboard (#/admin) – for the Ykyoo team: numbers, salons, customers, add a salon
    ========================================================= */
 const ago = ms => { if (!ms) return '–'; const d = Math.floor((Date.now() - ms) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; };
 function viewAdmin() {
@@ -1472,7 +1470,7 @@ function viewAdmin() {
   else if (tab === 'add') body = adminAddHTML();
   else body = adminOverviewHTML();
   return `<div class="screen no-tab admin">
-    <div class="row between"><div><small class="muted xs bold">KYOO TEAM</small><h1 class="page-title" style="margin:0">Dashboard</h1></div>
+    <div class="row between"><div><small class="muted xs bold">YKYOO TEAM</small><h1 class="page-title" style="margin:0">Dashboard</h1></div>
       <div class="row" style="gap:8px"><button class="icon-btn" data-act="adminRefresh" aria-label="Refresh">↻</button><button class="icon-btn" data-act="adminSignOut" aria-label="Sign out">${ic('logout', 'sm')}</button></div></div>
     <div class="chips scroll-x mt16">${tabs.map(([k, l]) => `<button class="chip ${tab === k ? 'on' : ''}" data-act="aTab" data-t="${k}">${l}</button>`).join('')}</div>
     ${body}
@@ -1554,7 +1552,7 @@ function adminDeleteSheet(d) {
       <div class="ln"><span>Reviews</span><b>${k.ratings}</b></div>
       <div class="ln"><span>Customers who added it</span><b>${d.customers}</b></div>
     </div>
-    <p class="small">Also deleted: time off, photo and the salon code ${esc(s.code)}. The owner's account (+91 ${esc(d.owner.phone)}) and the barbers' accounts stay, without a salon. If you only want it off Kyoo for now, use <b>Hide</b> instead.</p>
+    <p class="small">Also deleted: time off, photo and the salon code ${esc(s.code)}. The owner's account (+91 ${esc(d.owner.phone)}) and the barbers' accounts stay, without a salon. If you only want it off Ykyoo for now, use <b>Hide</b> instead.</p>
     <form data-form="adminDeleteSalon" data-id="${s.id}" class="mt16">
       <div class="field"><label>Type the salon's name to confirm: <b>${esc(s.name)}</b></label><input class="input" name="confirmName" autocomplete="off" required/></div>
       <button class="btn danger block" type="submit">Delete ${esc(s.name)} for good</button></form>`;
@@ -1621,11 +1619,11 @@ function timingHint(v) {
 const inviteUrl = s => `${location.origin}/#/s/${s.inviteToken}`;
 function inviteLinkCard(s) {
   if (!cfg.inviteBooking || !s.inviteToken) return '';
-  const msg = `Book your next visit at ${s.name} on Kyoo: open ${location.host} and enter our code ${s.inviteToken} (or tap ${inviteUrl(s)}). Pick a time and we'll confirm it.`;
+  const msg = `Book your next visit at ${s.name} on Ykyoo: open ${location.host} and enter our code ${s.inviteToken} (or tap ${inviteUrl(s)}). Pick a time and we'll confirm it.`;
   return `<div class="card invite-card">
     <h3>Your salon code</h3>
     <div class="salon-code" data-act="copyInvite">${s.inviteToken.split('').map(ch => `<span>${ch}</span>`).join('')}</div>
-    <p class="hint" style="margin:10px 0 0">Tell customers: <b>open ${esc(location.host)} → "Book with your salon's code"</b> and type this code. Write it on your counter or mirror. They pick a time and send a request; you accept or reject it here.${s.approved === false ? ' <b>It starts working once Kyoo approves your salon.</b>' : ''}</p>
+    <p class="hint" style="margin:10px 0 0">Tell customers: <b>open ${esc(location.host)} → "Book with your salon's code"</b> and type this code. Write it on your counter or mirror. They pick a time and send a request; you accept or reject it here.${s.approved === false ? ' <b>It starts working once Ykyoo approves your salon.</b>' : ''}</p>
     <div class="grid2 mt12"><button class="btn white" data-act="copyInvite">${ic('copy', 'sm')} Copy code</button><a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">${ic('send', 'sm')} Share</a></div>
     <button class="link block mt12" data-act="newInvite">Change the code</button>
   </div>`;
@@ -1716,7 +1714,7 @@ function viewStaffProfile() {
       ${me ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>${alertsMenuItem()}` : ''}
       <button class="menu-item" data-act="changePin"><span class="mi">🔢</span><span class="grow">Change PIN</span>${ic('right', 'sm')}</button>
       <button class="menu-item" data-act="changePassword"><span class="mi">🔑</span><span class="grow">Change password</span>${ic('right', 'sm')}</button>
-      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Kyoo admin</span>${ic('right', 'sm')}</button>` : ''}
+      ${ui.isAdmin ? `<button class="menu-item" data-act="go" data-href="#/admin"><span class="mi">🛡️</span><span class="grow">Ykyoo admin</span>${ic('right', 'sm')}</button>` : ''}
       ${cfg.customersOpen ? `<button class="menu-item" data-act="go" data-href="#/c/salon/${s.id}" data-mode-switch="customer"><span class="mi">👀</span><span class="grow">See salon as a customer</span>${ic('right', 'sm')}</button>` : ''}
       ${legalMenuItems()}
       <button class="menu-item red" data-act="ownerLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button>
@@ -1778,8 +1776,8 @@ function render() {
     else if (ui.user.mustChangePassword || page === 'newpw') { if (!ui.user.mustChangePassword) return go('#/o/dashboard'); if (page !== 'newpw') return go('#/o/newpw'); html = viewNewPassword(); }
     else if (page === 'setpin') html = viewSetPin();
     else if (!ui.role || !staffSalon()) {
-      if (ui.isAdmin) return go('#/admin');                     // Kyoo team without a salon of their own
-      if (!cfg.selfSignup) { if (page !== 'nosalon') return go('#/o/nosalon'); html = viewNoSalon(); }   // salons are added by Kyoo
+      if (ui.isAdmin) return go('#/admin');                     // Ykyoo team without a salon of their own
+      if (!cfg.selfSignup) { if (page !== 'nosalon') return go('#/o/nosalon'); html = viewNoSalon(); }   // salons are added by Ykyoo
       else { if (page !== 'setup') return go('#/o/setup'); html = viewOwnerSetup(); }
     }
     else {
@@ -1830,9 +1828,9 @@ async function afterLogin(r) {
    ========================================================= */
 const A = {
   deleteAccount: async () => {
-    if (isOwner()) return alert('You own a salon on Kyoo. Please contact Kyoo support to close it or hand it over first, then you can delete your account.');
+    if (isOwner()) return alert('You own a salon on Ykyoo. Please contact Ykyoo support to close it or hand it over first, then you can delete your account.');
     const n = myUpcoming().length;
-    if (!confirm(`Delete your Kyoo account?
+    if (!confirm(`Delete your Ykyoo account?
 
 ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Your name and mobile number will be removed and you'll be signed out. This can't be undone.`)) return;
     await dropPush();
@@ -1877,7 +1875,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
   quickBook: (el, e) => { e.stopPropagation(); go('#/c/book/' + el.dataset.id); },
   share: async el => {
     const s = salonById(el.dataset.id); const url = location.href;
-    try { if (navigator.share) await navigator.share({ title: s.name, text: `Book a slot at ${s.name} on Kyoo`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch (err) { /* cancelled */ }
+    try { if (navigator.share) await navigator.share({ title: s.name, text: `Book a slot at ${s.name} on Ykyoo`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch (err) { /* cancelled */ }
   },
   toggleSvc: el => {
     const v = svcById(el.dataset.id); const c = cartOf(v.salonId);
@@ -1953,7 +1951,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Y
     const free = ta.value.split('\n').filter(l => !l.startsWith('👍 ')).join('\n').trim();
     ta.value = (tags.length ? '👍 ' + tags.join(', ') + (free ? '\n' : '') : '') + free;
   },
-  customerLogout: async () => { if (!confirm('Sign out of Kyoo?')) return; await logout(); render(); toast('Signed out'); },
+  customerLogout: async () => { if (!confirm('Sign out of Ykyoo?')) return; await logout(); render(); toast('Signed out'); },
 
   /* business */
   demoLogin: async el => {
@@ -2182,7 +2180,7 @@ const F = {
     const phone = cleanPhone(fd.get('phone'));
     if (!validPhone(phone)) return toast('Enter a valid 10-digit mobile number');
     const r = await api('/auth/password', { method: 'POST', body: { phone, password: String(fd.get('password') || '') } });
-    st.tempPw = String(fd.get('password') || '');     // to choose their own if Kyoo set this one
+    st.tempPw = String(fd.get('password') || '');     // to choose their own if Ykyoo set this one
     await afterShopLogin(r);
   },
   pwRegister: async (f, fd) => {
@@ -2274,7 +2272,7 @@ const F = {
   firstPassword: async (f, fd) => {
     const pw = pwPair(fd); if (!pw) return;
     const current = st.tempPw || String(fd.get('current') || '');
-    if (pw === current) return toast('Please choose a different password from the one Kyoo gave you');
+    if (pw === current) return toast('Please choose a different password from the one Ykyoo gave you');
     await api('/me/password', { method: 'POST', body: { currentPassword: current, password: pw } });
     st.tempPw = null; ui.user.mustChangePassword = false; saveUI();
     toast('Password saved');
@@ -2440,7 +2438,7 @@ setInterval(async () => {
 }, 30000);
 
 async function boot() {
-  $('#app').innerHTML = `<div class="splash">${kyooMark()}<div class="spinner"></div></div>`;
+  $('#app').innerHTML = `<div class="splash">${ykyooMark()}<div class="spinner"></div></div>`;
   try {
     const [c] = await Promise.all([api('/config'), loadPublic(), initSW()]);
     cfg = c;
@@ -2450,7 +2448,7 @@ async function boot() {
     await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush(), loadMySalons().catch(() => {})]);
     render();
   } catch (e) {
-    $('#app').innerHTML = `<div class="screen"><div class="empty"><div class="e">📡</div><h3>Can't reach Kyoo</h3><p>${esc(e.message)}</p><button class="btn mt16" onclick="boot()">Try again</button></div></div>`;
+    $('#app').innerHTML = `<div class="screen"><div class="empty"><div class="e">📡</div><h3>Can't reach Ykyoo</h3><p>${esc(e.message)}</p><button class="btn mt16" onclick="boot()">Try again</button></div></div>`;
   }
 }
 boot();
