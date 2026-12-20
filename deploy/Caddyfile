@@ -1,6 +1,11 @@
 # /etc/caddy/Caddyfile – Caddy gets and renews the HTTPS certificate by itself.
-# Point your domain's DNS A record at the server first.
-yourdomain.in, www.yourdomain.in {
+# Point the DNS A records for ykyoo.in and www.ykyoo.in at the server first.
+ykyoo.in {
 	encode gzip
 	reverse_proxy 127.0.0.1:5173
+}
+
+# www.ykyoo.in sends visitors to the main address
+www.ykyoo.in {
+	redir https://ykyoo.in{uri} permanent
 }

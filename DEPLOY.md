@@ -2,6 +2,31 @@
 
 TrimSlot runs as **one Node.js process** behind **Caddy** (HTTPS) on a small Linux server (1 vCPU, 1 GB RAM is plenty to start). These steps are for Ubuntu 22.04/24.04. Files referred to are in `deploy/` and `scripts/`.
 
+## Quick path: ykyoo.in on DigitalOcean
+
+`deploy/trimslot.env.example` and `deploy/Caddyfile` are already set for `ykyoo.in`, and `scripts/setup-server.sh` does steps 2–6 below in one go.
+
+1. **Server.** DigitalOcean → Create → Droplets: region **Bangalore (BLR1)**, image **Ubuntu 24.04 LTS**, plan **Basic → Regular → $6/month (1 GB RAM, 25 GB disk)**, tick **Backups (weekly, +20%)**, and add your SSH key. Note the server's IPv4 address.
+2. **Domain (Hostinger).** hPanel → Domains → ykyoo.in → DNS / Nameservers → DNS records. Delete Hostinger's parking `A` record for `@` and any `CNAME` or `A` for `www`, then add:
+
+   | Type | Name | Points to | TTL |
+   |---|---|---|---|
+   | A | `@` | the server's IPv4 address | 3600 |
+   | A | `www` | the server's IPv4 address | 3600 |
+
+   Leave Hostinger's own `MX` records alone if you use Hostinger email. Check with `nslookup ykyoo.in` (it can take up to a few hours).
+3. **Email (Brevo).** Add the domain `ykyoo.in` in Brevo and copy its records into the same Hostinger page (see "Email for invite booking" below). In the Name field type only the part before `.ykyoo.in`, because Hostinger adds the domain itself.
+4. **Set up the server.** `ssh root@<server IP>`, then:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/balderik42/trimslot/main/scripts/setup-server.sh -o setup-server.sh
+   bash setup-server.sh            # before this branch is merged: use .../trimslot/deploy-ykyoo-in/scripts/setup-server.sh and run: bash setup-server.sh deploy-ykyoo-in
+   nano /etc/trimslot.env          # fill ADMIN_PHONES and BREVO_API_KEY
+   systemctl restart trimslot
+   sudo -u trimslot env DATA_DIR=/var/lib/trimslot node /opt/trimslot/scripts/set-password.js 9XXXXXXXXX 'a-strong-password' "Your name"
+   ```
+5. Open `https://ykyoo.in` and go through **7. Check before telling shops**.
+
 ## 1. Before you start
 
 - [ ] A domain (e.g. `yourdomain.in`) with an **A record** pointing at the server's IP.
@@ -53,12 +78,11 @@ sudo nano /etc/trimslot.env
 ### Email for invite booking (Brevo)
 
 1. Create a free account at brevo.com. The free plan sends **300 emails a day** – enough to start: a booking uses about 3 (code, request received, answer).
-2. **Senders, domains & dedicated IPs → Domains → Add a domain**: `yourdomain.in`. Brevo shows DNS records to add at your domain registrar:
-   - the **Brevo code** (TXT) to prove the domain is yours,
-   - **DKIM** (TXT or CNAME) so emails are signed,
-   - **SPF**: add `include:spf.brevo.com` to your SPF TXT record (only one SPF record per domain, e.g. `v=spf1 include:spf.brevo.com ~all`),
-   - **DMARC** (recommended): TXT `_dmarc` → `v=DMARC1; p=none; rua=mailto:you@yourdomain.in`.
-   Wait until Brevo shows the domain as authenticated (can take a few hours). Without this, codes land in spam.
+2. **Senders, domains & dedicated IPs → Domains → Add a domain**: `ykyoo.in`. Brevo shows DNS records to add at your domain registrar (Hostinger: hPanel → Domains → ykyoo.in → DNS records; type only the part of the name before `.ykyoo.in`):
+   - the **Brevo code**: TXT, name `@`, to prove the domain is yours,
+   - **DKIM**: two CNAMEs (`brevo1._domainkey`, `brevo2._domainkey`) or one TXT, so emails are signed,
+   - **DMARC**: TXT, name `_dmarc` → `v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com` (only one DMARC record per domain: edit an existing one instead of adding a second).
+   Brevo no longer needs an SPF record for this. Click **Authenticate** and wait until Brevo shows the domain as authenticated (can take a few hours). Without this, codes land in spam.
 3. **Senders → Add a sender**: `bookings@yourdomain.in`, name `Ykyoo`. Put the same address in `MAIL_FROM`.
 4. **SMTP & API → API keys → Generate**: copy it into `BREVO_API_KEY` (it's shown only once). Keep it only in `/etc/trimslot.env`.
 5. Restart the app and sign in through a salon's link with your own email: the code should arrive within a minute.
