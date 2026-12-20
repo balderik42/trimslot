@@ -6,7 +6,9 @@ TrimSlot runs as **one Node.js process** behind **Caddy** (HTTPS) on a small Lin
 
 `deploy/trimslot.env.example` and `deploy/Caddyfile` are already set for `ykyoo.in`, and `scripts/setup-server.sh` does steps 2–6 below in one go.
 
-1. **Server.** DigitalOcean → Create → Droplets: region **Bangalore (BLR1)**, image **Ubuntu 24.04 LTS**, plan **Basic → Regular → $6/month (1 GB RAM, 25 GB disk)**, tick **Backups (weekly, +20%)**, and add your SSH key. Note the server's IPv4 address.
+1. **Server.** DigitalOcean → Create → Droplets: region **Bangalore (BLR1)**, image **Ubuntu 24.04 LTS**, plan **Basic → Regular → $4/month (512 MB RAM, 10 GB disk)**, tick **Backups (weekly, +20%, about $4.80 in all)**, and add your SSH key. Note the server's IPv4 address. 512 MB is enough for testing with a few shops: the app uses well under 150 MB and the setup script adds 1 GB of swap.
+
+   **Moving to 1 GB later** (when the server feels slow or `free -m` shows swap in steady use): take a backup (`systemctl start trimslot-backup`), then in DigitalOcean open the Droplet → **Power** → Turn off → **Resize** → **CPU and RAM only** → $6/month (1 GB) → Resize → turn it on again. It takes a few minutes, the IP address and all data stay the same, and "CPU and RAM only" keeps the disk at 10 GB so you can move back down if needed.
 2. **Domain (Hostinger).** hPanel → Domains → ykyoo.in → DNS / Nameservers → DNS records. Delete Hostinger's parking `A` record for `@` and any `CNAME` or `A` for `www`, then add:
 
    | Type | Name | Points to | TTL |
