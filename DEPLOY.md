@@ -1,6 +1,10 @@
 # Going live
 
-TrimSlot runs as **one Node.js process** behind **Caddy** (HTTPS) on a small Linux server (1 vCPU, 1 GB RAM is plenty to start). These steps are for Ubuntu 22.04/24.04. Files referred to are in `deploy/` and `scripts/`.
+TrimSlot (Ykyoo) runs as **one Node.js process** behind **Caddy** (HTTPS) on a small Linux server. 1 vCPU with 1 GB RAM is comfortable; the 512 MB plan works too with 1 GB of swap (step 2). These steps are for Ubuntu 24.04 (22.04 works the same). Files referred to are in `deploy/` and `scripts/`.
+
+The live Ykyoo server (December 2026): DigitalOcean Droplet in Bangalore, 512 MB + 1 GB swap, `ykyoo.in` (DNS at Hostinger), email through Brevo.
+
+**Web console tip:** DigitalOcean's browser console can add invisible characters (`[200~`) to the start of pasted text, so a pasted command may fail with "command not found" or a pasted value may be saved wrongly. Type the first word of a command by hand, or connect with SSH from your own computer (`ssh root@SERVER-IP`), where pasting works normally. Never paste secrets into the console as part of a command – use the helpers below that ask for them.
 
 ## 1. Before you start
 
@@ -13,14 +17,32 @@ TrimSlot runs as **one Node.js process** behind **Caddy** (HTTPS) on a small Lin
 ## 2. Install
 
 ```sh
-# Node.js 22.13+ (24 LTS recommended) and Caddy
+# India time (backups and logs in IST) and system updates
+sudo timedatectl set-timezone Asia/Kolkata
+sudo apt update && sudo apt upgrade -y
+
+# 512 MB servers only: 1 GB swap, so installs and updates don't run out of memory
+sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swap.conf && sudo sysctl -p /etc/sysctl.d/99-swap.conf
+
+# Node.js 22.13+ (24 LTS recommended)
 curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
-sudo apt install -y nodejs caddy git
+sudo apt install -y nodejs git ufw
 node -v                      # must be 22.13 or newer – the app refuses to start otherwise
 
+# Caddy from its official repository. Do NOT use Ubuntu's own "caddy" package (2.6.2 on Ubuntu 24.04):
+# it crashed while getting the certificate and can't use ZeroSSL any more.
+sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl gnupg
+curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update && sudo apt install -y caddy
+caddy version                # 2.10 or newer
+
 # app user, code and data folder (data lives outside the code so updates never touch it)
-sudo useradd --system --home /opt/trimslot trimslot
+sudo useradd --system --home /opt/trimslot --shell /usr/sbin/nologin trimslot
 sudo git clone https://github.com/balderik42/trimslot.git /opt/trimslot
+sudo git config --global --add safe.directory /opt/trimslot
 sudo mkdir -p /var/lib/trimslot && sudo chown trimslot: /var/lib/trimslot && sudo chmod 700 /var/lib/trimslot
 ```
 
@@ -40,7 +62,7 @@ sudo nano /etc/trimslot.env
 | `DATA_DIR` | `/var/lib/trimslot` | Database, keys and backups – on the server's persistent disk |
 | `TRUST_PROXY` | `1` | Caddy sits in front; needed for the OTP limit per visitor |
 | `ADMIN_PHONES` | your mobile(s) | Who can use the Ykyoo dashboard at `#/admin`: add salons, see all numbers, salons and customers. Give them a password with `scripts/set-password.js` |
-| `SMS_PROVIDER`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | from MSG91 | OTP SMS |
+| `SMS_PROVIDER`, `MSG91_AUTH_KEY`, `MSG91_TEMPLATE_ID` | `console` for now; from MSG91 in Phase 2 | OTP SMS (not used while `CUSTOMERS_OPEN=0`) |
 | `MSG91_DELAY_/CANCEL_/REMINDER_TEMPLATE_ID` | optional | SMS copies of alerts; in-app and phone alerts work without them |
 | `VAPID_SUBJECT` | `mailto:you@yourdomain.in` | Contact for phone-alert services |
 | `CUSTOMERS_OPEN` | `0` now, `1` in Phase 2 | `0`: no public salon list, no SMS sign-in for customers |
@@ -60,8 +82,14 @@ sudo nano /etc/trimslot.env
    - **DMARC** (recommended): TXT `_dmarc` → `v=DMARC1; p=none; rua=mailto:you@yourdomain.in`.
    Wait until Brevo shows the domain as authenticated (can take a few hours). Without this, codes land in spam.
 3. **Senders → Add a sender**: `bookings@yourdomain.in`, name `Ykyoo`. Put the same address in `MAIL_FROM`.
-4. **SMTP & API → API keys → Generate**: copy it into `BREVO_API_KEY` (it's shown only once). Keep it only in `/etc/trimslot.env`.
-5. Restart the app and sign in through a salon's link with your own email: the code should arrive within a minute.
+4. **SMTP & API → API keys → Generate** (it's shown only once). Save it on the server with the helper – it asks for the key, doesn't show it and strips stray characters from the web console:
+   ```sh
+   sudo install -m 700 /opt/trimslot/deploy/set-brevo-key.sh /usr/local/sbin/ykyoo-set-brevo-key   # once
+   sudo ykyoo-set-brevo-key
+   ```
+   Keep the key only in `/etc/trimslot.env`; never paste it into chat or a command line. If it ever shows up anywhere else, delete it in Brevo and make a new one.
+5. Set `MAIL_PROVIDER=brevo`, restart (`sudo systemctl restart trimslot`), open the site → **Book at my salon** and enter your own email: the code should arrive within a minute (check spam). The log line on start says `email: brevo`.
+   If no email arrives: the domain must show **Authenticated** in Brevo, the sender must exist, and if Brevo shows a notice about unknown IP addresses, allow the server's IP.
 
 ### Phase 2 later (everyone can book, mobile sign-in)
 
@@ -75,18 +103,22 @@ sudo nano /etc/trimslot.env
 sudo cp /opt/trimslot/deploy/trimslot.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now trimslot
-sudo journalctl -u trimslot -n 20        # expect: "TrimSlot running at http://localhost:5173  (SMS: msg91)"
+sudo journalctl -u trimslot -n 20        # expect: "TrimSlot running at http://localhost:5173  (SMS: console; email: brevo; customers closed; invite booking on, hold 30 min)"
+
+# first admin password (ADMIN_PHONES): type it yourself, then clear the history
+cd /opt/trimslot && sudo -u trimslot DATA_DIR=/var/lib/trimslot node scripts/set-password.js 9XXXXXXXXX 'YOUR-PASSWORD' "Your name" && history -c
 ```
 
 ## 5. HTTPS with Caddy
 
 ```sh
 sudo cp /opt/trimslot/deploy/Caddyfile /etc/caddy/Caddyfile
-sudo nano /etc/caddy/Caddyfile           # put your domain
+sudo nano /etc/caddy/Caddyfile           # put your domain (twice) and your email
 sudo systemctl reload caddy
+sudo journalctl -u caddy -n 30 | grep -i "certificate obtained"   # one line per domain
 ```
 
-Caddy gets and renews the certificate itself. HTTPS is required for phone alerts, location and "Add to Home Screen".
+Caddy gets and renews the certificate itself. Do this **after** the domain's A records point at the server; if it tried earlier, it retries by itself – restart Caddy to retry at once. `www.yourdomain.in` redirects to `yourdomain.in`. HTTPS is required for phone alerts, location and "Add to Home Screen".
 
 **Firewall** – only SSH and web ports open; the app port must not be reachable directly (with `TRUST_PROXY=1` a direct visitor could fake their address):
 
@@ -122,14 +154,16 @@ Keep a separate safe copy of `/var/lib/trimslot/.secret` and `/var/lib/trimslot/
 - [ ] In **My salon → Details**, note the salon code. On your phone open the site, tap "Book at my salon", sign in with your email – the sign-in code arrives by email (not shown on screen) – and add the salon with its code.
 - [ ] Send a request, accept it from the salon's dashboard, and check the confirmation email and the WhatsApp button.
 - [ ] Phase 2 only: sign in with your own number – the OTP arrives by SMS (not shown on screen).
-- [ ] Profile shows **TrimSlot admin**; create a test salon with a second number, approve it in admin, book it, then hide or delete it.
+- [ ] Your admin number lands on the **Ykyoo dashboard**; **+ Add salon** with a second number, sign in as that owner, book it as a customer, then **Delete salon** in the dashboard.
 - [ ] Turn on phone alerts on an Android phone and receive the test alert.
 - [ ] A backup file exists for today.
 
 ## Updating
 
 ```sh
-cd /opt/trimslot && sudo git pull && sudo systemctl restart trimslot
+sudo systemctl start trimslot-backup && sudo journalctl -u trimslot-backup -n 2   # backup first: "Backup OK"
+cd /opt/trimslot && sudo git pull --ff-only && sudo systemctl restart trimslot
+sudo journalctl -u trimslot -n 5                                                 # "TrimSlot running …", no errors
 ```
 
-The database updates its own tables on start. Take a backup first (`sudo systemctl start trimslot-backup`).
+The database updates its own tables on start. To go back: `sudo git checkout <previous commit>`, restart, and restore the backup if the database changed (see Restore above).

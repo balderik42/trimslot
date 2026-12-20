@@ -1,6 +1,14 @@
 # /etc/caddy/Caddyfile – Caddy gets and renews the HTTPS certificate by itself.
-# Point your domain's DNS A record at the server first.
-yourdomain.in, www.yourdomain.in {
+# Point your domain's DNS A records (@ and www) at the server first. Replace yourdomain.in and the email.
+{
+	email support@yourdomain.in
+}
+
+yourdomain.in {
 	encode gzip
 	reverse_proxy 127.0.0.1:5173
+}
+
+www.yourdomain.in {
+	redir https://yourdomain.in{uri} permanent
 }
