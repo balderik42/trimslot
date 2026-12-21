@@ -9,6 +9,10 @@ const SLOT_STEP = 30;          // minutes between slot start times
 const BOOK_DAYS = 14;          // how far ahead customers can book
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// Ykyoo support contact, shown where shops are told to contact Ykyoo (same as the Privacy and Terms pages)
+const SUPPORT_EMAIL = 'support@ykyoo.in';
+const SUPPORT_PHONE = '+91 96337 99653';
+const SUPPORT_LINKS = `<a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> · <a href="tel:${SUPPORT_PHONE.replace(/\s/g, '')}">${SUPPORT_PHONE}</a>`;
 
 /* ---------------- helpers ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -413,7 +417,7 @@ function viewLanding() {
     ${ykyooLockup()}
     <div class="hero">
       <h1>Your chair is <span>ready</span> when you are.</h1>
-      <p>Find the nearest salon, pick your favourite barber and lock a slot in 3 taps. No more waiting in queues.</p>
+      <p>${cfg.customersOpen ? 'Find the nearest salon, pick your favourite barber and lock a slot in 3 taps.' : 'Add your salon with its Ykyoo code, pick your favourite barber and book a time.'} No more waiting in queues.</p>
       <div class="hero-art"><span>💈</span><span>✂️</span><span>💇‍♂️</span><span>💅</span><span>🧔</span></div>
     </div>
     ${cfg.customersOpen ? `<button class="role-card primary" data-act="setMode" data-mode="customer">
@@ -1025,6 +1029,7 @@ function viewOwnerLogin() {
         <button class="btn block mt8" type="submit">Sign in ${ic('right', 'sm')}</button>
         <p class="hint center mt8">Forgot your password? Barbers: ask your salon owner. Owners: contact Ykyoo support.</p>
         <p class="hint center mt8">Want your salon on Ykyoo? Contact the Ykyoo team – we set it up for you.</p>
+        <p class="hint center mt8">Ykyoo support: ${SUPPORT_LINKS}</p>
       </form>`}
     </div>
     ${dev ? `<button class="link block center mt16" data-act="usePin">Back to PIN sign-in</button>` : ''}
@@ -1035,7 +1040,7 @@ function viewNoSalon() {
   return `<div class="screen no-tab"><div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
     <div class="empty" style="margin-top:8vh"><div class="e">💈</div><h3>No salon on this number</h3>
     <p>+91 ${esc(ui.user.phone || '')} isn't linked to a salon on Ykyoo.</p>
-    <p class="mt8"><b>Barbers:</b> ask your salon owner to add this number to your barber profile and give you a password.<br/><b>Salon owners:</b> contact the Ykyoo team – we add your salon for you.</p>
+    <p class="mt8"><b>Barbers:</b> ask your salon owner to add this number to your barber profile and give you a password.<br/><b>Salon owners:</b> contact the Ykyoo team – we add your salon for you.<br/>Ykyoo support: ${SUPPORT_LINKS}</p>
     <button class="btn mt16" data-act="shopSignOut">Sign out</button></div></div>`;
 }
 /** First sign-in with a password Ykyoo set: the owner chooses their own. */

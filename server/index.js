@@ -511,7 +511,7 @@ route('POST', '/api/auth/password', ctx => {
   const password = String(ctx.body.password ?? '');
   const now = Date.now();
   const t = db.prepare('SELECT * FROM pin_tries WHERE phone = ?').get(phone);
-  if (t && t.locked_until > now) throw new HttpError(429, `Too many wrong passwords. Try again in ${Math.ceil((t.locked_until - now) / 60e3)} min. Forgot it? Barbers: ask your salon owner. Owners: contact Ykyoo support.`);
+  if (t && t.locked_until > now) throw new HttpError(429, `Too many wrong passwords. Try again in ${Math.ceil((t.locked_until - now) / 60e3)} min. Forgot it? Barbers: ask your salon owner. Owners: contact Ykyoo support at support@ykyoo.in or +91 96337 99653.`);
   const user = db.prepare('SELECT password_hash FROM users WHERE phone = ?').get(phone);
   const barbers = db.prepare('SELECT password_hash FROM barbers WHERE phone = ? AND deleted = 0 AND password_hash IS NOT NULL').all(phone);
   // always at least one hash check, so an unknown number takes as long as a wrong password

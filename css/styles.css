@@ -445,7 +445,7 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .profile-head h2 { font-size: 20px; font-weight: 800; }
 
 /* ---------- Toast ---------- */
-.toast { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -140%); z-index: 100; background: var(--ink); color: #fff;
+.toast { position: fixed; left: 50%; top: 18px; transform: translate(-50%, calc(-100% - 40px)); z-index: 100; background: var(--ink); color: #fff;
   padding: 12px 18px; border-radius: 14px; font-size: 14px; font-weight: 600; box-shadow: var(--shadow-lg); transition: transform .3s cubic-bezier(.2,.9,.3,1); max-width: 90vw; text-align: center; }
 .toast.show { transform: translate(-50%, 0); }
 
