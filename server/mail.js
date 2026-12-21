@@ -13,17 +13,21 @@ const PROD = process.env.NODE_ENV === 'production';
 const FROM = process.env.MAIL_FROM || 'no-reply@example.com';
 const FROM_NAME = process.env.MAIL_FROM_NAME || 'Ykyoo';
 
+const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
+const LOGO = /^https:/.test(APP_URL) ? `<img src="${APP_URL}/assets/icon-192.png" width="36" height="36" alt="" style="border-radius:9px;vertical-align:middle;margin-right:10px">` : '';
+
 const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** Plain, short layout: a heading, lines of text, an optional button. Returns { html, text }. */
 function layout({ title, lines, button }) {
   const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#F5F5FB;font-family:Arial,Helvetica,sans-serif;color:#14142B">
-<div style="max-width:480px;margin:0 auto;background:#fff;border-radius:16px;padding:24px">
-<div style="font-weight:700;font-size:22px;color:#4636E4;margin-bottom:16px">ykyoo<span style="color:#FF8A1E">.</span></div>
+<div style="max-width:480px;margin:0 auto;background:#fff;border-radius:16px;overflow:hidden">
+<div style="background:#0E0D24;padding:16px 24px;font-weight:700;font-size:22px;color:#FFFFFF">${LOGO}<span style="vertical-align:middle">ykyoo</span></div>
+<div style="padding:24px">
 <h1 style="font-size:20px;margin:0 0 12px">${escHtml(title)}</h1>
 ${lines.map(l => `<p style="font-size:15px;line-height:1.5;margin:0 0 10px">${l.html ?? escHtml(l)}</p>`).join('\n')}
 ${button ? `<p style="margin:18px 0 0"><a href="${escHtml(button.url)}" style="display:inline-block;background:#4636E4;color:#FFFFFF;font-weight:700;text-decoration:none;padding:12px 18px;border-radius:12px">${escHtml(button.label)}</a></p>` : ''}
-</div>
+</div></div>
 <p style="max-width:480px;margin:12px auto 0;font-size:12px;color:#6B7280">You get this email because you booked through Ykyoo. Ykyoo – salon bookings.</p>
 </body></html>`;
   const text = [title, '', ...lines.map(l => (typeof l === 'string' ? l : l.text)), ...(button ? ['', `${button.label}: ${button.url}`] : []), '', '– Ykyoo'].join('\n');

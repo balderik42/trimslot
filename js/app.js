@@ -395,6 +395,12 @@ const ykyooLogo = (h = 34, dark = false, nameOnly = false) => {
 /** App-icon style mark: the Y on its indigo tile. */
 const ykyooMark = () => '<svg class="logo" viewBox="0 0 100 100" role="img" aria-label="Ykyoo">' + yTile() + '</svg>';
 /** Welcome screen (on the dark background): tile above the white ykyoo name, tagline under it. */
+/** Brand bar on top of every screen: the logo on the logo's own dark indigo, and which part of Ykyoo this is. */
+function brandBar(side) {
+  const home = side === 'admin' ? '#/admin' : side === 'o' ? '#/o/dashboard' : side === 'k' || side === 's' ? '#/k' : side === 'c' ? '#/c/explore' : '#/';
+  const tag = side === 'admin' ? 'Team' : side === 'o' ? 'for Business' : '';
+  return `<header class="brandbar"><a href="${home}" aria-label="Ykyoo home">${ykyooLogo(26, true)}</a>${tag ? `<span class="biz">${tag}</span>` : ''}</header>`;
+}
 const YKYOO_TAGLINE = 'Book salons, drivers, cars &amp; carriers';
 const ykyooLockup = () => '<svg class="lockup" viewBox="0 0 393 350" role="img" aria-label="Ykyoo"><g transform="translate(106.5 0) scale(1.8)">' + yTile() + '</g>'
   + '<g transform="translate(0 216)">' + yWord('#FFFFFF') + '</g></svg><p class="lockup-tag">' + YKYOO_TAGLINE + '</p>';
@@ -733,7 +739,7 @@ const rerenderEauth = () => { const b = $('#eauthBox'); if (b) { b.innerHTML = e
 function viewCustomerSignIn() {
   if (eauth.after || !document.querySelector('#eauthBox')) startEmailAuth({});
   return `<div class="screen no-tab"><div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
-    <div class="k-hero"><div class="e">💇</div><h1>Book at your salon</h1><p>Sign in with your email. You stay signed in on this phone.</p></div>
+    <div class="k-hero"><div class="k-mark">${ykyooMark()}</div><h1>Book at your salon</h1><p>Sign in with your email. You stay signed in on this phone.</p></div>
     ${my.pendingCode ? `<div class="banner">Salon code <b>${esc(my.pendingCode)}</b> – sign in and we'll add the salon for you.</div>` : ''}
     <div class="card" id="eauthBox">${eauthHTML()}</div></div>`;
 }
@@ -824,6 +830,7 @@ function viewInviteMine() {
       : '<div class="empty"><div class="e">🗓️</div><h3>No bookings yet</h3></div>'}
     <div class="card mt24"><h3 style="font-size:16px;margin-bottom:10px">Your details</h3>${detailsFormHTML()}</div>
     <div class="card" style="padding:4px 16px">${legalMenuItems()}<button class="menu-item red" data-act="inviteLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button></div>
+    ${deleteAccountLink()}
   </div>`;
 }
 /** Name + contact mobile (email customers). */
@@ -1001,8 +1008,7 @@ function viewEmailOnShop() {
 }
 function viewOwnerLogin() {
   const dev = getDevice();
-  const head = `<div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>
-    <div class="brand">${ykyooLogo(28)}<span class="biz">for Business</span></div>`;
+  const head = `<div class="pagebar"><button class="icon-btn" data-act="setMode" data-mode="">${ic('back')}</button></div>`;
   const demo = cfg.demoPhone ? `<div class="grid2"><button class="btn outline" data-act="demoLogin" data-phone="${cfg.demoPhone}">💈 Demo owner</button><button class="btn outline" data-act="demoLogin" data-barber="1">✂️ Demo barber</button></div><p class="hint center">Demo logins work in test mode only</p>` : '';
   if (dev && !st.usePassword) return `<div class="screen no-tab">${head}
     <h1 class="greet mt24">Welcome back${dev.name ? `, <span>${esc(dev.name.split(' ')[0])}</span>` : ''}</h1>
@@ -1046,7 +1052,6 @@ function viewNoSalon() {
 /** First sign-in with a password Ykyoo set: the owner chooses their own. */
 function viewNewPassword() {
   return `<div class="screen no-tab">
-    <div class="brand mt16">${ykyooLogo(28)}<span class="biz">for Business</span></div>
     <h1 class="greet mt24">Choose your <span>own password</span></h1>
     <p class="muted mt12" style="line-height:1.5">Ykyoo gave you a first password. Choose your own now – only you will know it.</p>
     <div class="card mt24"><form data-form="firstPassword">
@@ -1057,7 +1062,6 @@ function viewNewPassword() {
 /** After a password sign-in: choose the PIN for this phone. */
 function viewSetPin() {
   return `<div class="screen no-tab">
-    <div class="brand mt16">${ykyooLogo(28)}<span class="biz">for Business</span></div>
     <h1 class="greet mt24">Set your <span>PIN</span></h1>
     <p class="muted mt12" style="line-height:1.5">Next time on this phone, just enter this PIN. No password needed. On another phone you'll use your password once.</p>
     <div class="card mt24"><form data-form="setPin">${PIN_INPUT('newPin', 'PIN (4–6 digits)', 'autofocus')}${PIN_INPUT('newPin2', 'Type the PIN again')}
@@ -1475,7 +1479,7 @@ function viewAdmin() {
   else if (tab === 'add') body = adminAddHTML();
   else body = adminOverviewHTML();
   return `<div class="screen no-tab admin">
-    <div class="row between"><div><small class="muted xs bold">YKYOO TEAM</small><h1 class="page-title" style="margin:0">Dashboard</h1></div>
+    <div class="row between"><div><h1 class="page-title" style="margin:0">Dashboard</h1></div>
       <div class="row" style="gap:8px"><button class="icon-btn" data-act="adminRefresh" aria-label="Refresh">↻</button><button class="icon-btn" data-act="adminSignOut" aria-label="Sign out">${ic('logout', 'sm')}</button></div></div>
     <div class="chips scroll-x mt16">${tabs.map(([k, l]) => `<button class="chip ${tab === k ? 'on' : ''}" data-act="aTab" data-t="${k}">${l}</button>`).join('')}</div>
     ${body}
@@ -1817,7 +1821,7 @@ function render() {
     if (!adminData.loading && !adminData.at) loadAdmin();
   } else html = viewNotFound();
 
-  $('#app').innerHTML = html;
+  $('#app').innerHTML = (/class="(landing|splash)"/.test(html) ? '' : brandBar(side)) + html;
   if (path !== lastPath) { window.scrollTo(0, 0); closeSheet(); lastPath = path; }
   if (side === 'c' && page === 'explore' && !ui.askedLoc) { ui.askedLoc = true; saveUI(); A.locate(null, null, true); }
 }
@@ -1834,13 +1838,14 @@ async function afterLogin(r) {
 const A = {
   deleteAccount: async () => {
     if (isOwner()) return alert('You own a salon on Ykyoo. Please contact Ykyoo support to close it or hand it over first, then you can delete your account.');
-    const n = myUpcoming().length;
+    const n = db.mine.filter(b => (b.status === 'requested' && b.holdUntil > Date.now()) || (b.status === 'confirmed' && !isPast(b) && !isRunning(b))).length;
     if (!confirm(`Delete your Ykyoo account?
 
-${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} will be cancelled. ` : ''}Your name and mobile number will be removed and you'll be signed out. This can't be undone.`)) return;
+${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : ''} will be cancelled. ` : ''}Your name, ${ui.user?.email ? 'email, ' : ''}mobile number and saved salons will be removed and you'll be signed out. This can't be undone.`)) return;
     await dropPush();
     await api('/me', { method: 'DELETE' });
     setToken(null); clearUser(); auth.mode = null; seenNotes.clear();
+    ui.mode = null; saveUI(); localStorage.removeItem(CONTACT_KEY);
     await refreshAll(); go('#/'); render(); toast('Your account has been deleted');
   },
   adminRefresh: () => { adminData.at = 0; adminCust.at = 0; render(); },
