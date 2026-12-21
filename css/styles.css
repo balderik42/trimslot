@@ -63,7 +63,7 @@ svg.i.fill { fill: currentColor; stroke: none; }
   min-height: 100vh;
   background: var(--bg);
   position: relative;
-  overflow-x: hidden;
+  overflow-x: hidden; overflow-x: clip;   /* clip keeps the brand bar sticky */
 }
 .screen { padding: 16px 18px calc(var(--tab-h) + 28px + env(safe-area-inset-bottom)); animation: fadeIn .25s ease; }
 .screen.no-tab { padding-bottom: 130px; }
@@ -677,3 +677,14 @@ a.menu-item { color: inherit; text-decoration: none; }
 .sheet-h { font-size: 15px; font-weight: 800; margin: 16px 0 6px; }
 .ln-row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
 .ln-row small { color: var(--muted); text-align: right; }
+
+/* brand bar: the logo on every screen, on the logo's dark indigo */
+.brandbar {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between;
+  padding: calc(12px + env(safe-area-inset-top)) 18px 12px; color: #fff; border-bottom: 3px solid var(--orange);
+  background: radial-gradient(320px 120px at 12% 0%, rgba(90, 73, 242, .55) 0%, transparent 70%), var(--night);
+}
+.brandbar a { display: block; }
+.brandbar .logo { display: block; height: 26px; width: auto; }
+.brandbar .biz { font-size: 11px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--orange-light); }
+.k-mark .logo { display: block; width: 72px; height: 72px; margin: 0 auto; }
