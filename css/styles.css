@@ -142,6 +142,7 @@ svg.i.fill { fill: currentColor; stroke: none; }
 .section-head { display: flex; align-items: baseline; justify-content: space-between; margin: 24px 0 12px; }
 .section-head h2 { font-size: 18px; font-weight: 800; }
 .section-head span { font-size: 13px; color: var(--muted); font-weight: 600; }
+.section-head a { font-size: 13px; font-weight: 700; color: var(--primary); text-decoration: none; }
 
 .banner {
   margin-top: 16px; border-radius: var(--r); padding: 14px 16px; display: flex; gap: 12px; align-items: center;

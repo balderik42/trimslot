@@ -340,6 +340,11 @@ function cartTotals(sid) {
   return { items, ids: items.map(v => v.id), total: items.reduce((a, s) => a + s.price, 0), duration: items.reduce((a, s) => a + s.duration, 0) };
 }
 const myBookings = () => db.mine;
+/** Customer app (salon codes): requests still waiting, and confirmed visits not over yet, soonest first. */
+const inviteUpcoming = () => db.mine.filter(b => (b.status === 'requested' && b.holdUntil > Date.now()) || (b.status === 'confirmed' && (!isPast(b) || isRunning(b))))
+  .sort((a, b) => (a.date + pad(a.start)).localeCompare(b.date + pad(b.start)));
+/** What a booking is now, for the customer: a request past its hold has expired, a confirmed visit in the past is completed. */
+const inviteState = b => (b.status === 'requested' && !(b.holdUntil > Date.now()) ? 'expired' : b.status === 'confirmed' && isPast(b) && !isRunning(b) ? 'completed' : isRunning(b) ? 'running' : b.status);
 const myUpcoming = () => db.mine.filter(b => b.status === 'confirmed' && (!isPast(b) || isRunning(b))).sort((a, b) => (a.date + pad(a.start)).localeCompare(b.date + pad(b.start)));
 const staffSalon = () => ui.role ? salonById(ui.roleSalonId) : null;
 const isOwner = () => ui.role === 'owner';
@@ -363,6 +368,11 @@ function closeSheet() { $('#sheetRoot').innerHTML = ''; document.body.style.over
 const go = h => { if (location.hash === h) render(); else location.hash = h; };
 
 function tabbar(mode, active) {
+  if (mode === 'k') {           // customer app, Phase 1.5 (salon codes)
+    const n = inviteUpcoming().length;
+    const t = [['salons', 'home', 'My salons', '#/k'], ['bookings', 'cal', 'Bookings', '#/k/bookings'], ['profile', 'user', 'Profile', '#/k/profile']];
+    return `<nav class="tabbar">${t.map(([k, i, l, h]) => `<a class="tab ${k === active ? 'on' : ''}" href="${h}">${ic(i)}${l}${k === 'bookings' && n ? `<span class="badge">${n}</span>` : ''}</a>`).join('')}</nav>`;
+  }
   const tabs = mode === 'customer'
     ? [['explore', 'home', 'Explore', '#/c/explore'], ['bookings', 'cal', 'Bookings', '#/c/bookings'], ['profile', 'user', 'Profile', '#/c/profile']]
     : isOwner()
@@ -746,13 +756,12 @@ function viewCustomerSignIn() {
 /** Customer home: my salons, my upcoming bookings, add a salon by code. */
 function viewMySalons() {
   const u = ui.user;
-  const upcoming = db.mine.filter(b => (b.status === 'requested' && b.holdUntil > Date.now()) || (b.status === 'confirmed' && (!isPast(b) || isRunning(b))))
-    .sort((a, b) => (a.date + pad(a.start)).localeCompare(b.date + pad(b.start)));
+  const upcoming = inviteUpcoming();
   const salons = my.salons.map(d => salonById(d.salon.id) || d.salon);
-  return `<div class="screen no-tab">
+  return `<div class="screen">
     <div class="topbar"><div style="min-width:0"><small class="muted xs bold">Hi ${esc((u.name || 'there').split(' ')[0])} 👋</small><h1 style="font-size:22px;font-weight:800">My salons</h1></div>
-      <button class="icon-btn" data-act="go" data-href="#/k/mine" aria-label="My bookings and profile">${ic('user')}</button></div>
-    ${upcoming.length ? `<div class="section-head" style="margin-top:4px"><h2>Coming up</h2><span>${upcoming.length}</span></div>${upcoming.map(myBookingRow).join('')}` : ''}
+      <button class="icon-btn" data-act="go" data-href="#/k/profile" aria-label="Profile">${ic('user')}</button></div>
+    ${upcoming.length ? `<div class="section-head" style="margin-top:4px"><h2>Coming up</h2><a class="small" href="#/k/bookings">All bookings</a></div>${upcoming.slice(0, 2).map(myBookingRow).join('')}` : ''}
     ${salons.length ? `<div class="section-head"><h2>Your salons</h2><span>${salons.length}</span></div>${salons.map(s => `<article class="salon-card" data-act="go" data-href="#/k/salon/${s.id}">
       <div class="cover${s.photo ? ' has-photo' : ''}" style="--h:${s.hue}${coverImg(s)}"><span class="tag l ${isOpenNow(s) ? '' : 'closed'}"><span class="dot"></span>${isOpenNow(s) ? `Open · till ${shortTime(toMin(s.close))}` : 'Closed now'}</span>
         <span class="cover-mono">${esc(initials(s.name))}</span><span class="cover-emoji">${typeEmoji(s.type)}</span></div>
@@ -761,7 +770,7 @@ function viewMySalons() {
         <div class="row between mt12"><span class="muted small">Tap to book</span><span class="btn sm">Book</span></div></div>
     </article>`).join('')}` : `<div class="empty" style="padding-top:10px"><div class="e">💈</div><h3>No salons yet</h3><p>Ask your salon for their 6-digit Ykyoo code and add it below.</p></div>`}
     ${codeBoxHTML('', salons.length ? 'Add another salon' : 'Add your salon')}
-  </div>`;
+  </div>${tabbar('k', 'salons')}`;
 }
 function myBookingRow(b) {
   const waiting = b.status === 'requested';
@@ -819,19 +828,41 @@ function viewInviteRequest(id) {
     <button class="link mt24" data-act="go" data-href="#/k">Back to my salons</button>
   </div></div>`;
 }
-/** All my bookings and requests, my details, sign out. */
-function viewInviteMine() {
-  const list = [...db.mine].sort((a, b) => (b.date + pad(b.start)).localeCompare(a.date + pad(a.start)));
-  const st2 = b => (b.status === 'requested' && !(b.holdUntil > Date.now()) ? 'expired' : b.status === 'confirmed' && isPast(b) ? 'completed' : b.status);
-  return `<div class="screen no-tab">
-    <div class="pagebar"><button class="icon-btn" data-act="go" data-href="#/k">${ic('back')}</button><div class="grow" style="min-width:0"><h1>My bookings</h1></div></div>
-    ${list.length ? list.map(b => `<div class="list-item tap" data-act="go" data-href="#/k/req/${b.id}"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div>
-      <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.salonName)} · ${timeLabel(b.start)}</h4><p class="ellipsis">${svcNames(b)} · ${esc(b.barberName)} · ${inr(b.total)}</p></div><span class="status ${st2(b)}">${statusLabel(st2(b))}</span></div>`).join('')
-      : '<div class="empty"><div class="e">🗓️</div><h3>No bookings yet</h3></div>'}
-    <div class="card mt24"><h3 style="font-size:16px;margin-bottom:10px">Your details</h3>${detailsFormHTML()}</div>
-    <div class="card" style="padding:4px 16px">${legalMenuItems()}<button class="menu-item red" data-act="inviteLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button></div>
+/** Bookings tab (customer app): today, upcoming and past, each opens its booking page. */
+function viewInviteBookings() {
+  const today = todayKey();
+  const up = inviteUpcoming();
+  const groups = [
+    ['Today', up.filter(b => b.date === today)],
+    ['Upcoming', up.filter(b => b.date > today)],
+    ['Past', db.mine.filter(b => !up.includes(b)).sort((a, b) => (b.date + pad(b.start)).localeCompare(a.date + pad(a.start)))],
+  ];
+  const row = b => { const st = inviteState(b); return `<div class="list-item tap" data-act="go" data-href="#/k/req/${b.id}"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div>
+      <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.salonName)} · ${timeLabel(b.start)}</h4><p class="ellipsis">${svcNames(b)} · ${esc(b.barberName)} · ${inr(b.total)}</p></div><span class="status ${st}">${statusLabel(st)}</span></div>`; };
+  return `<div class="screen">
+    <h1 class="page-title">Bookings</h1>
+    ${db.mine.length ? groups.filter(g => g[1].length).map(([t, l]) => `<div class="section-head"><h2>${t}</h2><span>${l.length}</span></div>${l.map(row).join('')}`).join('')
+      : `<div class="empty"><div class="e">🗓️</div><h3>No bookings yet</h3><p>Your requests and appointments will show up here.</p><button class="btn mt16" data-act="go" data-href="#/k">Book at my salon</button></div>`}
+  </div>${tabbar('k', 'bookings')}`;
+}
+/** Ykyoo's own contact, for customers. */
+function supportCard() {
+  return `<div class="card"><h3 style="font-size:16px;margin-bottom:6px">Ykyoo support</h3>
+    <p class="muted small">Questions about the app or a booking? Call or email us.</p>
+    <div class="grid2 mt12"><a class="btn white" href="tel:${SUPPORT_PHONE.replace(/\s/g, '')}">${ic('phone', 'sm')} Call</a><a class="btn white" href="mailto:${SUPPORT_EMAIL}">Email</a></div>
+    <p class="hint center mt8">${SUPPORT_LINKS}</p></div>`;
+}
+/** Profile tab (customer app): my details, Ykyoo's contact, phone alerts, legal, sign out. */
+function viewInviteProfile() {
+  const u = ui.user;
+  return `<div class="screen">
+    <h1 class="page-title">Profile</h1>
+    <div class="card"><div class="profile-head">${avatar(u.name || 'You', 'lg')}<div style="min-width:0"><h2 class="ellipsis">${esc(u.name || 'Your name')}</h2><p class="muted small ellipsis">${esc(u.email || '')}</p>${u.contactPhone ? `<p class="muted small">+91 ${esc(u.contactPhone)}</p>` : ''}</div></div></div>
+    <div class="card"><h3 style="font-size:16px;margin-bottom:10px">Your details</h3>${detailsFormHTML()}</div>
+    ${supportCard()}
+    <div class="card" style="padding:4px 16px">${alertsMenuItem()}${legalMenuItems()}<button class="menu-item red" data-act="inviteLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button></div>
     ${deleteAccountLink()}
-  </div>`;
+  </div>${tabbar('k', 'profile')}`;
 }
 /** Name + contact mobile (email customers). */
 function detailsFormHTML() {
@@ -953,6 +984,7 @@ function viewCustomerProfile() {
     </div>
     ${u ? `<div class="card">${detailsFormHTML()}</div>` : ''}
     ${u ? remindersCard(u) : ''}
+    ${supportCard()}
     <div class="card" style="padding:4px 16px">
       ${u ? `<button class="menu-item" data-act="openNotes"><span class="mi">${ic('bell', 'sm')}</span><span class="grow">Notifications${unreadCount() ? ` (${unreadCount()} new)` : ''}</span>${ic('right', 'sm')}</button>` : ''}
       ${u ? alertsMenuItem() : ''}
@@ -1810,7 +1842,9 @@ function render() {
         html = viewInviteLoading();
       } else if (!my.loaded) { loadMySalons().then(render).catch(e => toast(e.message)); html = viewInviteLoading(); }
       else if (!page) html = viewMySalons();
-      else if (page === 'mine') html = viewInviteMine();
+      else if (page === 'bookings') html = viewInviteBookings();
+      else if (page === 'profile') html = viewInviteProfile();
+      else if (page === 'mine') return go('#/k/bookings');   // old address
       else if (page === 'req') html = viewInviteRequest(id);
       else if ((page === 'salon' || page === 'book') && my.salons.some(d => d.salon.id === id)) html = page === 'book' ? viewBook(id) : viewSalon(id);
       else return go('#/k');
