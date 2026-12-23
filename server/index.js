@@ -621,6 +621,7 @@ route('DELETE', '/api/me', { auth: true }, ctx => {
     throw new HttpError(400, 'You own a salon on Ykyoo. Please contact Ykyoo support to close it or hand it over first, then delete your account.');
   }
   const n = U.istNow();
+  let weddingCancelled = 0;
   const upcoming = db.prepare(`SELECT id, salon_id, barber_id, date FROM bookings WHERE (user_id = ? OR customer_phone = ?) AND status IN ('confirmed', 'requested') AND started_at IS NULL
     AND (date > ? OR (date = ? AND start + duration > ?))`).all(u.id, u.phone, n.date, n.date, n.min);
   tx(() => {
@@ -630,6 +631,7 @@ route('DELETE', '/api/me', { auth: true }, ctx => {
     }
     db.prepare('UPDATE bookings SET customer_name = ?, customer_phone = ?, user_id = NULL WHERE user_id = ? OR customer_phone = ?').run(DELETED_NAME, '', u.id, u.phone);
     db.prepare('UPDATE ratings SET customer_name = ?, user_id = NULL WHERE user_id = ?').run(DELETED_NAME, u.id);
+    weddingCancelled = forgetWeddingData(u, n.date);
     db.prepare('DELETE FROM notifications WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(u.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
@@ -640,8 +642,28 @@ route('DELETE', '/api/me', { auth: true }, ctx => {
     db.prepare('DELETE FROM users WHERE id = ?').run(u.id);
   });
   for (const b of upcoming) recomputeDelays(b.salon_id, b.barber_id, b.date);
-  return { ok: true, cancelled: upcoming.length };
+  return { ok: true, cancelled: upcoming.length + weddingCancelled };
 });
+/** Deleting an account: wedding bookings still to come are cancelled and the other side is told; names, numbers and
+    notes are removed. An independent artist's profile is emptied and hidden (old bookings keep their row). Inside a tx. */
+function forgetWeddingData(u, today) {
+  const open = "ab.status IN ('requested', 'accepted') AND ab.date >= ?";
+  const mine = db.prepare(`${ARTIST_SELECT} WHERE ab.user_id = ? AND ${open}`).all(u.id, today);
+  for (const r of mine) {
+    db.prepare("UPDATE artist_bookings SET status = 'cancelled', cancelled_by = 'customer' WHERE id = ?").run(r.id);
+    artistUsers(db.prepare('SELECT * FROM artists WHERE id = ?').get(r.artist_id)).filter(id => id !== u.id)
+      .forEach(id => tellUser(id, 'Booking cancelled', `The booking for ${r.artist_name} on ${niceDate(r.date)} was cancelled. The day is free again.`, '#/o/artist'));
+  }
+  db.prepare("UPDATE artist_bookings SET customer_name = ?, customer_phone = '', note = '', user_id = NULL WHERE user_id = ?").run(DELETED_NAME, u.id);
+  const theirs = db.prepare(`${ARTIST_SELECT} WHERE a.user_id = ? AND ${open}`).all(u.id, today);
+  for (const r of theirs) {
+    db.prepare("UPDATE artist_bookings SET status = 'cancelled', cancelled_by = 'artist' WHERE id = ?").run(r.id);
+    const text = `${r.artist_name} is no longer on Ykyoo, so your booking for ${niceDate(r.date)} is cancelled.`;
+    tellUser(r.user_id, 'Booking cancelled', text, '#/k/bookings', [text, 'Please book another artist.']);
+  }
+  db.prepare("UPDATE artists SET name = ?, about = '', area = '', active = 0, user_id = NULL WHERE user_id = ?").run(DELETED_NAME, u.id);
+  return mine.length + theirs.length;
+}
 route('PATCH', '/api/me', { auth: true }, ctx => {
   const b = ctx.body, u = ctx.user;
   if (b.name !== undefined) u.name = str(b.name, { field: 'your name', min: 2, max: 40 });
@@ -787,6 +809,8 @@ function salonCounts(salonId) {
     bookings: q('SELECT COUNT(*) n FROM bookings WHERE salon_id = ?'),
     upcoming: q(`SELECT COUNT(*) n FROM bookings WHERE salon_id = ? AND started_at IS NULL AND (status = 'confirmed' OR (status = 'requested' AND hold_until > ?))
       AND (date > ? OR (date = ? AND start + duration > ?))`, Date.now(), n.date, n.date, n.min),
+    weddings: q('SELECT COUNT(*) n FROM artist_bookings ab JOIN artists a ON a.id = ab.artist_id WHERE a.salon_id = ?'),
+    upcomingWeddings: q("SELECT COUNT(*) n FROM artist_bookings ab JOIN artists a ON a.id = ab.artist_id WHERE a.salon_id = ? AND ab.status IN ('requested', 'accepted') AND ab.date >= ?", n.date),
     ratings: q('SELECT COUNT(*) n FROM ratings WHERE salon_id = ?'),
     barbers: q('SELECT COUNT(*) n FROM barbers WHERE salon_id = ? AND deleted = 0'),
     services: q('SELECT COUNT(*) n FROM services WHERE salon_id = ? AND deleted = 0'),
@@ -802,12 +826,14 @@ route('POST', '/api/admin/salons/:id/delete', { auth: true }, ctx => {
   if (String(ctx.body.confirmName || '').trim().toLowerCase() !== s.name.trim().toLowerCase()) throw new HttpError(400, 'Type the salon’s name exactly to confirm');
   const k = salonCounts(s.id);
   if (k.upcoming) throw new HttpError(409, `${s.name} has ${k.upcoming} upcoming booking${k.upcoming > 1 ? 's' : ''} or waiting request${k.upcoming > 1 ? 's' : ''}. Hide the salon first, and let the owner cancel them (customers are told), then delete.`);
+  if (k.upcomingWeddings) throw new HttpError(409, `${s.name} has ${k.upcomingWeddings} upcoming wedding booking${k.upcomingWeddings > 1 ? 's' : ''} or request${k.upcomingWeddings > 1 ? 's' : ''}. The salon can decline requests; accepted days must be cancelled by the customer. Then delete.`);
   const barberPhones = db.prepare("SELECT phone FROM barbers WHERE salon_id = ? AND phone IS NOT NULL AND phone != ''").all(s.id).map(b => b.phone);
   tx(() => {
     const ids = sql => `(SELECT id FROM ${sql} WHERE salon_id = ?)`;
     db.prepare(`DELETE FROM notifications WHERE booking_id IN ${ids('bookings')}`).run(s.id);
     db.prepare(`DELETE FROM barber_services WHERE barber_id IN ${ids('barbers')} OR service_id IN ${ids('services')}`).run(s.id, s.id);
-    for (const t of ['ratings', 'bookings', 'time_off', 'customer_salons', 'salon_photos', 'barbers', 'services']) db.prepare(`DELETE FROM ${t} WHERE salon_id = ?`).run(s.id);
+    db.prepare(`DELETE FROM artist_bookings WHERE artist_id IN ${ids('artists')}`).run(s.id);
+    for (const t of ['artists', 'ratings', 'bookings', 'time_off', 'customer_salons', 'salon_photos', 'barbers', 'services']) db.prepare(`DELETE FROM ${t} WHERE salon_id = ?`).run(s.id);
     db.prepare('DELETE FROM salons WHERE id = ?').run(s.id);
   });
   for (const p of barberPhones) forgetPhone(p);    // barbers are signed out (their accounts stay, with no salon)
