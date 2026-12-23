@@ -46,6 +46,7 @@ ok(/data-act="inviteLogout"/.test(out.profile) && /deleteAccount/.test(out.profi
 ok(/tab on" href="#\/k\/profile"/.test(out.profile), 'Profile tab is on');
 ok(/tab on" href="#\/k"/.test(out.home) && /All bookings/.test(out.home), 'Home has the tab bar and an All bookings link');
 ok(/No bookings yet/.test(out.empty), 'empty Bookings page has a message');
+ok(/<img class="kh-chair" src="assets\/home-chair\.webp"/.test(out.guestHome) && fs.existsSync(path + '/assets/home-chair.webp'), 'home shows the chair photo');
 ok(/Kondotty, Kerala/.test(out.guestHome) && /Your chair is <span>ready<\/span>/.test(out.guestHome), 'guest home opens with the hero and Kondotty');
 ok(["Men's", "Women's", 'Bride', 'Grooming'].every(t => out.guestHome.includes(`<span>${t}</span>`)) && !/Car rent/.test(out.guestHome), "home tiles are Men's, Women's, Bride and Grooming, with no Car rent");
 ok(/data-href="#\/k\/wedding\/bride"/.test(out.guestHome) && /data-href="#\/k\/wedding\/groom"/.test(out.guestHome) && /Book at my salon/.test(out.guestHome) && /data-act="openCode"/.test(out.guestHome), 'Bride and Grooming open the artist lists; Book at my salon asks for the code');

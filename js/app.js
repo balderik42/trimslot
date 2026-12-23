@@ -800,19 +800,8 @@ const TILE_ICONS = {
 };
 const tileIc = n => `<svg class="ti" viewBox="0 0 24 24" aria-hidden="true">${TILE_ICONS[n]}</svg>`;
 const HOME_TILES = [['men', "Men's", 'openCode'], ['women', "Women's", 'openCode'], ['ring', 'Bride', 'go:#/k/wedding/bride'], ['groom', 'Grooming', 'go:#/k/wedding/groom']];
-/** A salon chair on a soft indigo shape, with the logo's orange tick (drawn, so it loads instantly). */
-const CHAIR_ART = `<svg class="kh-chair" viewBox="0 0 200 210" aria-hidden="true">
-  <path d="M38 22C88-4 176 8 194 64s-6 122-58 138S14 196 8 132 -10 48 38 22z" fill="#EEECFE"/>
-  <path d="M52 40C92 20 162 30 176 74s-4 98-46 110S30 176 26 126 14 60 52 40z" fill="#DCD7FD"/>
-  <rect x="86" y="30" width="46" height="22" rx="10" fill="#14142B"/><rect x="104" y="52" width="10" height="10" fill="#9C99BC"/>
-  <rect x="78" y="60" width="62" height="64" rx="14" fill="#14142B"/><path d="M90 70v46M109 70v46M128 70v46" stroke="#2E2D4D" stroke-width="3"/>
-  <rect x="60" y="104" width="98" height="24" rx="12" fill="#26254A"/>
-  <rect x="52" y="96" width="22" height="12" rx="6" fill="#9C99BC"/><rect x="144" y="96" width="22" height="12" rx="6" fill="#9C99BC"/>
-  <path d="M150 112l12 22" stroke="#14142B" stroke-width="8" stroke-linecap="round"/><rect x="146" y="98" width="20" height="40" rx="6" fill="#3D3C63" transform="rotate(8 156 118)"/>
-  <rect x="103" y="128" width="12" height="38" fill="#9C99BC"/><ellipse cx="109" cy="172" rx="40" ry="9" fill="#9C99BC"/><ellipse cx="109" cy="169" rx="40" ry="8" fill="#C8C6DE"/>
-  <circle cx="160" cy="40" r="13" fill="#FF8A1E"/><path d="M154 40.5l4 4 7.5-8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M60 50l-10-8M66 40l-4-12M74 36l4-12" stroke="#4636E4" stroke-width="3.5" stroke-linecap="round"/>
-</svg>`;
+/** A black leather salon chair (photo from the reference design), with the logo's orange tick. */
+const CHAIR_ART = `<img class="kh-chair" src="assets/home-chair.webp" width="372" height="440" alt="" decoding="async"><span class="kh-tick" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 12.5l3.2 3.2L17 9"/></svg></span>`;
 function viewMySalons() {
   const u = ui.user;
   const upcoming = u ? inviteUpcoming() : [];

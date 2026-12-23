@@ -703,8 +703,10 @@ a.menu-item { color: inherit; text-decoration: none; }
 .kh-text h1 span { color: var(--primary); }
 .kh-text p { color: var(--ink-2); font-size: 14px; line-height: 1.5; margin-top: 10px; }
 .kh-cta { margin-top: 16px; border-radius: 999px; box-shadow: 0 10px 22px rgba(70, 54, 228, .3); }
-.kh-art { flex: 0 0 40%; max-width: 170px; margin-right: -8px; }
+.kh-art { position: relative; flex: 0 0 44%; max-width: 190px; margin: -6px -18px -10px 0; }
 .kh-chair { display: block; width: 100%; height: auto; }
+.kh-tick { position: absolute; top: 8%; right: 14%; width: 26px; height: 26px; border-radius: 50%; background: var(--orange); box-shadow: 0 4px 10px rgba(255, 138, 30, .35); display: grid; place-items: center; }
+.kh-tick svg { width: 16px; height: 16px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .kh-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 20px 0 16px; }
 .kh-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 2px 10px; background: var(--card); border-radius: 16px; box-shadow: var(--shadow); font-size: 11.5px; font-weight: 700; color: var(--ink); text-align: center; min-height: 76px; }
 .kh-tile .ti { width: 26px; height: 26px; fill: none; stroke: var(--primary); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
