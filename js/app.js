@@ -923,6 +923,7 @@ function viewArtistHome() {
     ${artistRequestsCard()}
     <div class="card mt16"><h3 style="font-size:16px;margin-bottom:10px">Your profile</h3>${artistFormHTML(a, 'artistProfile')}</div>
     <div class="card" style="padding:4px 16px">${legalMenuItems()}<button class="menu-item red" data-act="shopSignOut"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button></div>
+    ${deleteAccountLink()}
   </div>`;
 }
 function artistFormHTML(a, form, extra = '') {
@@ -1770,6 +1771,11 @@ function adminAddArtistHTML() {
 /** Delete a salon: shows what goes, blocks while customers have upcoming bookings, asks for the name. */
 function adminDeleteSheet(d) {
   const s = d.salon, k = d.counts;
+  if (!k.upcoming && k.upcomingWeddings) return `<h2>Can't delete ${esc(s.name)} yet</h2>
+    <p class="sub">There ${k.upcomingWeddings > 1 ? `are <b>${k.upcomingWeddings}</b> upcoming wedding bookings or requests` : 'is <b>1</b> upcoming wedding booking or request'} for this salon's artists.</p>
+    <p class="small">The salon can decline requests. Accepted days must be cancelled by the customer in their Bookings, so call them first. Then delete.</p>
+    ${s.approved ? `<button class="btn block mt16" data-act="adminApprove" data-id="${s.id}" data-v="0">Hide ${esc(s.name)} now</button>` : ''}
+    <button class="btn ghost block mt8" data-act="closeSheet">Close</button>`;
   if (k.upcoming) return `<h2>Can't delete ${esc(s.name)} yet</h2>
     <p class="sub">Customers have <b>${k.upcoming}</b> upcoming booking${k.upcoming > 1 ? 's' : ''} or waiting request${k.upcoming > 1 ? 's' : ''} here.</p>
     <p class="small">${s.approved ? 'Hide the salon first so no new bookings come in. Then a' : 'A'}sk the owner to cancel those bookings (customers are told), or wait until they are done. Then delete.</p>
@@ -1779,6 +1785,7 @@ function adminDeleteSheet(d) {
     <p class="sub">This removes the salon for good. It can't be undone.</p>
     <div class="summary">
       <div class="ln"><span>Bookings (all, incl. history)</span><b>${k.bookings}</b></div>
+      ${k.weddings ? `<div class="ln"><span>Wedding bookings</span><b>${k.weddings}</b></div>` : ''}
       <div class="ln"><span>Barbers · services</span><b>${k.barbers} · ${k.services}</b></div>
       <div class="ln"><span>Reviews</span><b>${k.ratings}</b></div>
       <div class="ln"><span>Customers who added it</span><b>${d.customers}</b></div>
@@ -2079,7 +2086,8 @@ async function afterLogin(r) {
 const A = {
   deleteAccount: async () => {
     if (isOwner()) return alert('You own a salon on Ykyoo. Please contact Ykyoo support to close it or hand it over first, then you can delete your account.');
-    const n = db.mine.filter(b => (b.status === 'requested' && b.holdUntil > Date.now()) || (b.status === 'confirmed' && !isPast(b) && !isRunning(b))).length;
+    const n = db.mine.filter(b => (b.status === 'requested' && b.holdUntil > Date.now()) || (b.status === 'confirmed' && !isPast(b) && !isRunning(b))).length
+      + [...art.mine, ...(ui.artistId && art.me ? art.me.bookings : [])].filter(b => ['requested', 'accepted'].includes(b.status) && b.date >= todayKey()).length;
     if (!confirm(`Delete your Ykyoo account?
 
 ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : ''} will be cancelled. ` : ''}Your name, ${ui.user?.email ? 'email, ' : ''}mobile number and saved salons will be removed and you'll be signed out. This can't be undone.`)) return;
