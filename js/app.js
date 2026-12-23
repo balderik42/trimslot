@@ -222,14 +222,35 @@ function mergeSalonPayload(d) {
   db.ratings = db.ratings.filter(r => r.salonId !== sid).concat(d.ratings);
   db.busy = db.busy.filter(b => b.salonId !== sid).concat(d.busy);
 }
+/* Guests can add salons by code and look around before signing in; the codes stay on this phone and move
+   to the account at sign-in (sign-in is asked only when they send a booking request). */
+const GUEST_KEY = 'ykyoo.guestSalons';
+const guestCodes = () => { try { return JSON.parse(localStorage.getItem(GUEST_KEY)) || []; } catch (e) { return []; } };
+const saveGuestCodes = l => { try { localStorage.setItem(GUEST_KEY, JSON.stringify(l)); } catch (e) { /* private mode */ } };
 async function loadMySalons() {
-  if (!token || !ui.user || !cfg.inviteBooking) { my.salons = []; my.loaded = !!cfg.inviteBooking; return; }
+  if (!cfg.inviteBooking) { my.salons = []; my.loaded = false; return; }
+  if (!token || !ui.user) {          // guest: the salons whose codes were entered on this phone
+    const got = await Promise.all(guestCodes().map(g => api('/invite/' + encodeURIComponent(g.code)).catch(() => null)));
+    my.salons = got.filter(d => d && !d.notOpen && d.salon);
+    my.salons.forEach(mergeSalonPayload); my.loaded = true; return;
+  }
+  const guests = guestCodes();
+  if (guests.length) {               // just signed in: keep the salons they added as a guest
+    for (const g of guests) await api('/my/salons', { method: 'POST', body: { code: g.code } }).catch(() => {});
+    saveGuestCodes([]);
+  }
   const r = await api('/my/salons');
   my.salons = r.salons; my.loaded = true; r.salons.forEach(mergeSalonPayload);
 }
 /** Add a salon by its code; returns the salon. */
 async function addSalonCode(code) {
-  const d = await api('/my/salons', { method: 'POST', body: { code } });
+  let d;
+  if (token && ui.user) d = await api('/my/salons', { method: 'POST', body: { code } });
+  else {
+    d = await api('/invite/' + encodeURIComponent(code));
+    if (d.notOpen) throw new Error(`${d.salon.name} isn’t open for bookings on Ykyoo yet. Please try again in a few days.`);
+    const l = guestCodes().filter(g => g.id !== d.salon.id); l.push({ code, id: d.salon.id }); saveGuestCodes(l);
+  }
   mergeSalonPayload(d);
   if (!my.salons.some(x => x.salon.id === d.salon.id)) my.salons.push(d);
   return d.salon;
@@ -369,8 +390,8 @@ const go = h => { if (location.hash === h) render(); else location.hash = h; };
 
 function tabbar(mode, active) {
   if (mode === 'k') {           // customer app, Phase 1.5 (salon codes)
-    const n = inviteUpcoming().length;
-    const t = [['salons', 'home', 'My salons', '#/k'], ['bookings', 'cal', 'Bookings', '#/k/bookings'], ['profile', 'user', 'Profile', '#/k/profile']];
+    const n = ui.user ? inviteUpcoming().length : 0;
+    const t = [['home', 'home', 'Home', '#/k'], ['bookings', 'cal', 'Bookings', '#/k/bookings'], ['profile', 'user', 'Profile', '#/k/profile']];
     return `<nav class="tabbar">${t.map(([k, i, l, h]) => `<a class="tab ${k === active ? 'on' : ''}" href="${h}">${ic(i)}${l}${k === 'bookings' && n ? `<span class="badge">${n}</span>` : ''}</a>`).join('')}</nav>`;
   }
   const tabs = mode === 'customer'
@@ -545,7 +566,7 @@ function viewSalon(id) {
   const cart = cartTotals(s.id);
   return `<div class="screen flush no-tab">
     <div class="cover detail-cover${s.photo ? ' has-photo' : ''}" style="--h:${s.hue};margin:0 -18px${coverImg(s)}">
-      <div class="topctl">${inviteMode() ? `<button class="icon-btn glass wide" data-act="go" data-href="#/k">${ic('back', 'sm')} My salons</button><span></span>` : `<button class="icon-btn glass" data-act="back">${ic('back')}</button><button class="icon-btn glass" data-act="share" data-id="${s.id}">${ic('share')}</button>`}</div>
+      <div class="topctl">${inviteMode() ? `<button class="icon-btn glass wide" data-act="go" data-href="#/k">${ic('back', 'sm')} Home</button><span></span>` : `<button class="icon-btn glass" data-act="back">${ic('back')}</button><button class="icon-btn glass" data-act="share" data-id="${s.id}">${ic('share')}</button>`}</div>
       <span class="cover-mono" style="bottom:56px;left:24px;font-size:64px">${esc(initials(s.name))}</span><span class="cover-emoji">${typeEmoji(s.type)}</span>
     </div>
     <div class="detail-card" style="margin:-46px 0 0">
@@ -753,24 +774,56 @@ function viewCustomerSignIn() {
     ${my.pendingCode ? `<div class="banner">Salon code <b>${esc(my.pendingCode)}</b> – sign in and we'll add the salon for you.</div>` : ''}
     <div class="card" id="eauthBox">${eauthHTML()}</div></div>`;
 }
-/** Customer home: my salons, my upcoming bookings, add a salon by code. */
+/** Customer home (what ykyoo.in opens on): hero, services, "Book at my salon" by code, coming up, your salons.
+    No sign-in needed to look around; sign-in is asked when a booking request is sent. */
+const TILE_ICONS = {
+  cut: '<circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.2 15.8 18 4M15.8 15.8 6 4"/>',
+  beard: '<path d="M6 4v6a6 6 0 0 0 12 0V4"/><path d="M6 10c2 1.5 4 2 6 2s4-.5 6-2"/><path d="M9 17c1 1.5 2 2.5 3 4 1-1.5 2-2.5 3-4"/>',
+  colour: '<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/><path d="M9.5 15a2.5 2.5 0 0 0 2.5 2.5"/>',
+  facial: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="2.5"/>',
+  car: '<path d="M3 16v-3l2.2-5.2A2 2 0 0 1 7 6.6h10a2 2 0 0 1 1.8 1.2L21 13v3"/><path d="M3 16h18v2H3z"/><circle cx="7.5" cy="13" r="1.2"/><circle cx="16.5" cy="13" r="1.2"/>',
+  book: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/><path d="M8 14h2M14 14h2M8 17h2"/>',
+};
+const tileIc = n => `<svg class="ti" viewBox="0 0 24 24" aria-hidden="true">${TILE_ICONS[n]}</svg>`;
+const HOME_TILES = [['cut', 'Haircut'], ['beard', 'Beard'], ['colour', 'Hair colour'], ['facial', 'Facial'], ['car', 'Car rent']];
+/** A salon chair on a soft indigo shape, with the logo's orange tick (drawn, so it loads instantly). */
+const CHAIR_ART = `<svg class="kh-chair" viewBox="0 0 200 210" aria-hidden="true">
+  <path d="M38 22C88-4 176 8 194 64s-6 122-58 138S14 196 8 132 -10 48 38 22z" fill="#EEECFE"/>
+  <path d="M52 40C92 20 162 30 176 74s-4 98-46 110S30 176 26 126 14 60 52 40z" fill="#DCD7FD"/>
+  <rect x="86" y="30" width="46" height="22" rx="10" fill="#14142B"/><rect x="104" y="52" width="10" height="10" fill="#9C99BC"/>
+  <rect x="78" y="60" width="62" height="64" rx="14" fill="#14142B"/><path d="M90 70v46M109 70v46M128 70v46" stroke="#2E2D4D" stroke-width="3"/>
+  <rect x="60" y="104" width="98" height="24" rx="12" fill="#26254A"/>
+  <rect x="52" y="96" width="22" height="12" rx="6" fill="#9C99BC"/><rect x="144" y="96" width="22" height="12" rx="6" fill="#9C99BC"/>
+  <path d="M150 112l12 22" stroke="#14142B" stroke-width="8" stroke-linecap="round"/><rect x="146" y="98" width="20" height="40" rx="6" fill="#3D3C63" transform="rotate(8 156 118)"/>
+  <rect x="103" y="128" width="12" height="38" fill="#9C99BC"/><ellipse cx="109" cy="172" rx="40" ry="9" fill="#9C99BC"/><ellipse cx="109" cy="169" rx="40" ry="8" fill="#C8C6DE"/>
+  <circle cx="160" cy="40" r="13" fill="#FF8A1E"/><path d="M154 40.5l4 4 7.5-8" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M60 50l-10-8M66 40l-4-12M74 36l4-12" stroke="#4636E4" stroke-width="3.5" stroke-linecap="round"/>
+</svg>`;
 function viewMySalons() {
   const u = ui.user;
-  const upcoming = inviteUpcoming();
+  const upcoming = u ? inviteUpcoming() : [];
   const salons = my.salons.map(d => salonById(d.salon.id) || d.salon);
-  return `<div class="screen">
-    <div class="topbar"><div style="min-width:0"><small class="muted xs bold">Hi ${esc((u.name || 'there').split(' ')[0])} 👋</small><h1 style="font-size:22px;font-weight:800">My salons</h1></div>
-      <button class="icon-btn" data-act="go" data-href="#/k/profile" aria-label="Profile">${ic('user')}</button></div>
-    ${upcoming.length ? `<div class="section-head" style="margin-top:4px"><h2>Coming up</h2><a class="small" href="#/k/bookings">All bookings</a></div>${upcoming.slice(0, 2).map(myBookingRow).join('')}` : ''}
+  return `<div class="screen k-home">
+    <section class="kh-hero">
+      <div class="kh-top"><span class="loc-chip">${ic('pin', 'sm')} Kondotty, Kerala</span>${u ? `<span class="muted small bold">Hi ${esc((u.name || 'there').split(' ')[0])}</span>` : ''}</div>
+      <div class="kh-row">
+        <div class="kh-text"><h1>Your chair is <span>ready</span> when you are.</h1>
+          <p>Add your salon with its Ykyoo code, pick your favourite stylist and book a time. No more waiting in queues.</p>
+          <button class="btn kh-cta" data-act="openCode">Enter salon code ${ic('right', 'sm')}</button></div>
+        <div class="kh-art">${CHAIR_ART}</div>
+      </div>
+    </section>
+    <div class="kh-tiles">${HOME_TILES.map(([k, l]) => `<button class="kh-tile${k === 'car' ? ' soon' : ''}" data-act="${k === 'car' ? 'carSoon' : 'openCode'}">${tileIc(k)}<span>${l}</span>${k === 'car' ? '<em>Soon</em>' : ''}</button>`).join('')}</div>
+    <button class="kh-book" data-act="openCode"><span class="kb-ic">${tileIc('book')}</span><span class="grow"><b>Book at my salon</b><small>Enter your salon's 6-digit Ykyoo code to book</small></span><span class="kb-go">${ic('right', 'sm')}</span></button>
+    ${upcoming.length ? `<div class="section-head"><h2>Coming up</h2><a class="small" href="#/k/bookings">All bookings</a></div>${upcoming.slice(0, 2).map(myBookingRow).join('')}` : ''}
     ${salons.length ? `<div class="section-head"><h2>Your salons</h2><span>${salons.length}</span></div>${salons.map(s => `<article class="salon-card" data-act="go" data-href="#/k/salon/${s.id}">
       <div class="cover${s.photo ? ' has-photo' : ''}" style="--h:${s.hue}${coverImg(s)}"><span class="tag l ${isOpenNow(s) ? '' : 'closed'}"><span class="dot"></span>${isOpenNow(s) ? `Open · till ${shortTime(toMin(s.close))}` : 'Closed now'}</span>
         <span class="cover-mono">${esc(initials(s.name))}</span><span class="cover-emoji">${typeEmoji(s.type)}</span></div>
       <div class="sc-body"><div class="row between"><h3 class="ellipsis">${esc(s.name)}</h3><button class="mini-btn" data-act="removeSalon" data-id="${s.id}" aria-label="Remove">${ic('x', 'sm')}</button></div>
         <p class="muted small mt8 ellipsis">${esc(s.area)}, ${esc(s.city)}</p>
         <div class="row between mt12"><span class="muted small">Tap to book</span><span class="btn sm">Book</span></div></div>
-    </article>`).join('')}` : `<div class="empty" style="padding-top:10px"><div class="e">💈</div><h3>No salons yet</h3><p>Ask your salon for their 6-digit Ykyoo code and add it below.</p></div>`}
-    ${codeBoxHTML('', salons.length ? 'Add another salon' : 'Add your salon')}
-  </div>${tabbar('k', 'salons')}`;
+    </article>`).join('')}` : `<p class="hint center mt16">Ask your salon for their 6-digit Ykyoo code. You can look around and pick a time before you sign in.</p>`}
+  </div>${tabbar('k', 'home')}`;
 }
 function myBookingRow(b) {
   const waiting = b.status === 'requested';
@@ -825,11 +878,17 @@ function viewInviteRequest(id) {
       ${b.status === 'confirmed' ? `<a class="btn white" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}">${ic('nav', 'sm')} Directions</a>`
         : `<a class="btn white" href="tel:+91${esc(s.phone || '')}">${ic('phone', 'sm')} Call salon</a>`}
     </div>
-    <button class="link mt24" data-act="go" data-href="#/k">Back to my salons</button>
+    <button class="link mt24" data-act="go" data-href="#/k">Back to home</button>
   </div></div>`;
 }
 /** Bookings tab (customer app): today, upcoming and past, each opens its booking page. */
 function viewInviteBookings() {
+  if (!ui.user || !token) {
+    if (eauth.after || !document.querySelector('#eauthBox')) startEmailAuth({});
+    return `<div class="screen"><h1 class="page-title">Bookings</h1>
+      <div class="card"><h3 style="font-size:16px;margin-bottom:6px">Sign in to see your bookings</h3><p class="muted small" style="margin-bottom:12px">Use the email you booked with.</p><div id="eauthBox">${eauthHTML()}</div></div>
+    </div>${tabbar('k', 'bookings')}`;
+  }
   const today = todayKey();
   const up = inviteUpcoming();
   const groups = [
@@ -853,14 +912,24 @@ function supportCard() {
     <p class="hint center mt8">${SUPPORT_LINKS}</p></div>`;
 }
 /** Profile tab (customer app): my details, Ykyoo's contact, phone alerts, legal, sign out. */
+const bizMenuItem = () => `<button class="menu-item" data-act="setMode" data-mode="owner"><span class="mi">${ic('swap', 'sm')}</span><span class="grow">I own or work at a salon</span>${ic('right', 'sm')}</button>`;
 function viewInviteProfile() {
   const u = ui.user;
+  if (!u || !token) {
+    if (eauth.after || !document.querySelector('#eauthBox')) startEmailAuth({});
+    return `<div class="screen">
+    <h1 class="page-title">Profile</h1>
+    <div class="card"><h3 style="font-size:16px;margin-bottom:6px">Sign in</h3><p class="muted small" style="margin-bottom:12px">You only need to sign in to send a booking request. We email you a 6-digit code.</p><div id="eauthBox">${eauthHTML()}</div></div>
+    ${supportCard()}
+    <div class="card" style="padding:4px 16px">${bizMenuItem()}${legalMenuItems()}</div>
+  </div>${tabbar('k', 'profile')}`;
+  }
   return `<div class="screen">
     <h1 class="page-title">Profile</h1>
     <div class="card"><div class="profile-head">${avatar(u.name || 'You', 'lg')}<div style="min-width:0"><h2 class="ellipsis">${esc(u.name || 'Your name')}</h2><p class="muted small ellipsis">${esc(u.email || '')}</p>${u.contactPhone ? `<p class="muted small">+91 ${esc(u.contactPhone)}</p>` : ''}</div></div></div>
     <div class="card"><h3 style="font-size:16px;margin-bottom:10px">Your details</h3>${detailsFormHTML()}</div>
     ${supportCard()}
-    <div class="card" style="padding:4px 16px">${alertsMenuItem()}${legalMenuItems()}<button class="menu-item red" data-act="inviteLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button></div>
+    <div class="card" style="padding:4px 16px">${alertsMenuItem()}${bizMenuItem()}${legalMenuItems()}<button class="menu-item red" data-act="inviteLogout"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button></div>
     ${deleteAccountLink()}
   </div>${tabbar('k', 'profile')}`;
 }
@@ -1800,6 +1869,7 @@ function render() {
     if (ui.mode === 'customer' && !cfg.customersOpen) { ui.mode = null; saveUI(); }
     if (ui.mode === 'customer') return go('#/c/explore');
     if (ui.mode === 'owner') return go('#/o/dashboard');
+    if (cfg.inviteBooking && !cfg.customersOpen) return go('#/k');   // ykyoo.in opens on the customer home
     if (ui.mode === 'k' && cfg.inviteBooking) return go('#/k');
     html = viewLanding();
   } else if (side === 'c') {
@@ -1835,8 +1905,7 @@ function render() {
     } else {
       if (ui.mode !== 'k') { ui.mode = 'k'; saveUI(); }
       if (!ui.loc) { ui.loc = { ...CITIES[DEFAULT_CITY], label: DEFAULT_CITY, approx: true }; saveUI(); }
-      if (!ui.user || !token) html = viewCustomerSignIn();
-      else if (my.pendingCode) {
+      if (my.pendingCode) {
         const code = my.pendingCode; my.pendingCode = null;
         addSalonCode(code).then(s => { toast(`${s.name} added`); go('#/k/salon/' + s.id); }).catch(e => { toast(e.message); render(); });
         html = viewInviteLoading();
@@ -1845,7 +1914,8 @@ function render() {
       else if (page === 'bookings') html = viewInviteBookings();
       else if (page === 'profile') html = viewInviteProfile();
       else if (page === 'mine') return go('#/k/bookings');   // old address
-      else if (page === 'req') html = viewInviteRequest(id);
+      else if (page === 'signin') html = (ui.user && token) ? (go('#/k'), viewInviteLoading()) : viewCustomerSignIn();
+      else if (page === 'req') { if (!ui.user || !token) return go('#/k/bookings'); html = viewInviteRequest(id); }
       else if ((page === 'salon' || page === 'book') && my.salons.some(d => d.salon.id === id)) html = page === 'book' ? viewBook(id) : viewSalon(id);
       else return go('#/k');
     }
@@ -2086,10 +2156,16 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : 
     await Promise.all([loadMine(), loadMySalons()]); render(); toast(b.status === 'requested' ? 'Request cancelled' : 'Booking cancelled');
   },
   shopSignOut: async () => { await logout(); go('#/o/login'); render(); },
-  inviteLogout: async () => { if (!confirm('Sign out?')) return; await logout(); go('#/k'); render(); toast('Signed out'); },
+  inviteLogout: async () => { if (!confirm('Sign out?')) return; await logout(); my.salons = []; my.loaded = false; go('#/k'); render(); toast('Signed out'); },
+  openCode: () => {
+    openSheet(`<h2>Book at my salon</h2><p class="sub">Ask your salon for their 6-digit Ykyoo code. You can look around and pick a time first; we ask you to sign in only when you send the request.</p>${codeBoxHTML('', 'Your salon\'s code')}`);
+    setTimeout(() => document.querySelector('#sheetRoot [name=code]')?.focus(), 50);
+  },
+  carSoon: () => openSheet(`<h2>Car rent is coming soon</h2><p class="sub">Ykyoo starts with salon bookings in Kondotty. Car rent will be added to the app later.</p><button class="btn block" data-act="closeSheet">OK</button>`),
   removeSalon: async (el, e) => {
     e?.stopPropagation();
     const s = salonById(el.dataset.id); if (!s || !confirm(`Remove ${s.name} from your salons? You can add it again with its code.`)) return;
+    if (!token || !ui.user) { saveGuestCodes(guestCodes().filter(g => g.id !== s.id)); my.salons = my.salons.filter(d => d.salon.id !== s.id); return render(); }
     await api(`/my/salons/${s.id}`, { method: 'DELETE' });
     my.salons = my.salons.filter(d => d.salon.id !== s.id); render();
   },
@@ -2291,8 +2367,7 @@ const F = {
   salonCode: async (f, fd) => {
     const code = String(fd.get('code') || '').replace(/[\s-]/g, '');
     if (!/^\d{6}$/.test(code)) return toast('The salon code has 6 digits, e.g. 482913');
-    if (!ui.user || !token) { my.pendingCode = code; ui.mode = 'k'; saveUI(); return go('#/k'); }
-    return addSalonCode(code).then(s => { f.reset(); toast(`${s.name} added`); go('#/k/salon/' + s.id); });
+    return addSalonCode(code).then(s => { f.reset(); closeSheet(); toast(`${s.name} added`); if (ui.mode !== 'k') { ui.mode = 'k'; saveUI(); } go('#/k/salon/' + s.id); });
   },
   adminDeleteSalon: async (f, fd) => {
     const r = await api(`/admin/salons/${f.dataset.id}/delete`, { method: 'POST', body: { confirmName: String(fd.get('confirmName') || '').trim() } });

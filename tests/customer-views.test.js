@@ -14,9 +14,12 @@ const out = vm.runInContext(`
   const t = todayKey(), tm = addDays(t, 1), yd = addDays(t, -3);
   const mk = (id, date, start, status, extra = {}) => ({ id, salonId: 's1', salonName: 'Gents Point', barberName: 'Ravi', date, start, duration: 30, status,
     services: [{ name: 'Haircut', price: 150 }], total: 150, customerName: 'Anu K', holdUntil: Date.now() + 20 * 60e3, ...extra });
-  ui.user = { id: 'u1', name: 'Anu K', email: 'anu@example.com', contactPhone: '9876543210' }; ui.mode = 'k';
+  ui.user = { id: 'u1', name: 'Anu K', email: 'anu@example.com', contactPhone: '9876543210' }; ui.mode = 'k'; token = 'test';
   db.mine = [mk('a', t, 23 * 60 + 30, 'confirmed'), mk('b', tm, 600, 'requested'), mk('c', yd, 600, 'confirmed'), mk('d', yd, 700, 'cancelled', { cancelledBy: 'customer' })];
-  ({ bookings: viewInviteBookings(), profile: viewInviteProfile(), home: (my.loaded = true, viewMySalons()), empty: (db.mine = [], viewInviteBookings()) });
+  const r = { bookings: viewInviteBookings(), profile: viewInviteProfile(), home: (my.loaded = true, viewMySalons()), empty: (db.mine = [], viewInviteBookings()) };
+  ui.user = null; token = null;
+  Object.assign(r, { guestHome: viewMySalons(), guestBookings: viewInviteBookings(), guestProfile: viewInviteProfile() });
+  r;
 `, ctx);
 let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fail++; };
 const order = s => ['>Today<', '>Upcoming<', '>Past<'].map(x => out.bookings.indexOf(x));
@@ -33,4 +36,12 @@ ok(/data-act="inviteLogout"/.test(out.profile) && /deleteAccount/.test(out.profi
 ok(/tab on" href="#\/k\/profile"/.test(out.profile), 'Profile tab is on');
 ok(/tab on" href="#\/k"/.test(out.home) && /All bookings/.test(out.home), 'Home has the tab bar and an All bookings link');
 ok(/No bookings yet/.test(out.empty), 'empty Bookings page has a message');
+ok(/Kondotty, Kerala/.test(out.guestHome) && /Your chair is <span>ready<\/span>/.test(out.guestHome), 'guest home opens with the hero and Kondotty');
+ok(['Haircut', 'Beard', 'Hair colour', 'Facial', 'Car rent'].every(t => out.guestHome.includes(`<span>${t}</span>`)), 'home shows unisex salon tiles and Car rent');
+ok(/data-act="carSoon"/.test(out.guestHome) && /Book at my salon/.test(out.guestHome) && /data-act="openCode"/.test(out.guestHome), 'Car rent says coming soon; Book at my salon asks for the code');
+ok(!/I own or work at a salon/.test(out.guestHome) && !/eauthBox/.test(out.guestHome), 'home has no sign-in form and no owner switch');
+ok(/eauthBox/.test(out.guestBookings) && /Sign in to see your bookings/.test(out.guestBookings), 'guest Bookings asks to sign in');
+ok(/I own or work at a salon/.test(out.guestProfile) && /eauthBox/.test(out.guestProfile) && /support@ykyoo\.in/.test(out.guestProfile), 'guest Profile has sign-in, support and the owner switch');
+ok(/I own or work at a salon/.test(out.profile), 'signed-in Profile has the owner switch');
+ok(!/<span class="badge">/.test(out.guestHome), 'no bookings badge for guests');
 process.exit(fail ? 1 : 0);
