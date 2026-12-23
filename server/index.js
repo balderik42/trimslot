@@ -826,7 +826,7 @@ route('POST', '/api/admin/salons/:id/delete', { auth: true }, ctx => {
   if (String(ctx.body.confirmName || '').trim().toLowerCase() !== s.name.trim().toLowerCase()) throw new HttpError(400, 'Type the salon’s name exactly to confirm');
   const k = salonCounts(s.id);
   if (k.upcoming) throw new HttpError(409, `${s.name} has ${k.upcoming} upcoming booking${k.upcoming > 1 ? 's' : ''} or waiting request${k.upcoming > 1 ? 's' : ''}. Hide the salon first, and let the owner cancel them (customers are told), then delete.`);
-  if (k.upcomingWeddings) throw new HttpError(409, `${s.name} has ${k.upcomingWeddings} upcoming wedding booking${k.upcomingWeddings > 1 ? 's' : ''} or request${k.upcomingWeddings > 1 ? 's' : ''}. The salon can decline requests; accepted days must be cancelled by the customer. Then delete.`);
+  if (k.upcomingWeddings) throw new HttpError(409, `${s.name} has ${k.upcomingWeddings} upcoming wedding booking${k.upcomingWeddings > 1 ? 's' : ''} or request${k.upcomingWeddings > 1 ? 's' : ''}. Ask the salon to decline or cancel them first (customers are told), then delete.`);
   const barberPhones = db.prepare("SELECT phone FROM barbers WHERE salon_id = ? AND phone IS NOT NULL AND phone != ''").all(s.id).map(b => b.phone);
   tx(() => {
     const ids = sql => `(SELECT id FROM ${sql} WHERE salon_id = ?)`;
@@ -969,7 +969,7 @@ function artistOut(a) {
 const bookedDays = (aid, from) => db.prepare("SELECT DISTINCT date FROM artist_bookings WHERE artist_id = ? AND status = 'accepted' AND date >= ? ORDER BY date").all(aid, from).map(r => r.date);
 const ARTIST_SELECT = `SELECT ab.*, a.name AS artist_name, a.service AS artist_service FROM artist_bookings ab JOIN artists a ON a.id = ab.artist_id`;
 const artistBookingOut = r => ({ id: r.id, code: r.code, artistId: r.artist_id, artistName: r.artist_name, service: r.artist_service, date: r.date, note: r.note,
-  status: r.status, customerName: r.customer_name, customerPhone: r.customer_phone, cancelledBy: r.cancelled_by, createdAt: r.created_at, answeredAt: r.answered_at });
+  status: r.status, customerName: r.customer_name, customerPhone: r.customer_phone, cancelledBy: r.cancelled_by, cancelReason: r.cancel_reason || null, createdAt: r.created_at, answeredAt: r.answered_at });
 function artistDate(v) {
   const d = String(v || ''), today = U.istNow().date;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d <= today || d > U.addDays(today, ARTIST_DAYS)) throw new HttpError(400, 'Please pick a day from tomorrow onwards');
@@ -1044,10 +1044,18 @@ route('GET', '/api/artist/me', { auth: true }, ctx => {
 });
 route('POST', '/api/artist/bookings/:id/:act', { auth: true }, ctx => {
   const act = ctx.params.act;
-  if (!['accept', 'decline'].includes(act)) throw new HttpError(404, 'Not found');
+  if (!['accept', 'decline', 'cancel'].includes(act)) throw new HttpError(404, 'Not found');
   const r = db.prepare(`${ARTIST_SELECT} WHERE ab.id = ?`).get(ctx.params.id);
   const a = r && myArtists(ctx.user).find(x => x.id === r.artist_id);
   if (!a) throw new HttpError(404, 'Booking not found');
+  if (act === 'cancel') {        // the artist can't make a day they accepted (for example, they are ill)
+    if (r.status !== 'accepted' || r.date < U.istNow().date) throw new HttpError(400, 'Only a confirmed day that is still to come can be cancelled');
+    const reason = str(ctx.body.reason, { field: 'reason', max: 120, required: false });
+    db.prepare("UPDATE artist_bookings SET status = 'cancelled', cancelled_by = 'artist', cancel_reason = ? WHERE id = ?").run(reason || null, r.id);
+    const text = `Sorry, ${a.name} had to cancel your booking for ${niceDate(r.date)}${reason ? ` (${reason})` : ''}.`;
+    tellUser(r.user_id, 'Booking cancelled by the artist', text, '#/k/bookings', [text, 'Please book another artist or pick another day in Ykyoo.']);
+    return { ok: true };
+  }
   if (r.status !== 'requested') throw new HttpError(400, 'This request was already answered or cancelled');
   if (act === 'accept') {
     let others = [];
