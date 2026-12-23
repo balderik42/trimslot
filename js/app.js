@@ -260,7 +260,7 @@ async function loadMine() {
   art.mine = token ? (await api('/my/artist-bookings').catch(() => ({ bookings: [] }))).bookings : [];
 }
 /* ---- Wedding artists (bride & groom stylists, mehendi): full-day bookings requested in advance ---- */
-const art = { list: null, detail: {}, mine: [], me: null, pick: {}, filter: 'all', loading: false };
+const art = { list: null, detail: {}, mine: [], me: null, pick: {}, filter: 'all', gender: 'all', kind: null, loading: false };
 const ART_SERVICE = { bride: 'Bride stylist', groom: 'Groom stylist', mehendi: 'Mehendi artist' };
 async function loadArtists() { if (art.loading) return; art.loading = true; try { art.list = (await api('/artists')).artists; } finally { art.loading = false; } }
 async function loadArtistMe() { art.me = token && ui.user && ui.user.phone ? await api('/artist/me').catch(() => null) : null; }
@@ -793,10 +793,13 @@ const TILE_ICONS = {
   colour: '<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/><path d="M9.5 15a2.5 2.5 0 0 0 2.5 2.5"/>',
   facial: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="2.5"/>',
   car: '<path d="M3 16v-3l2.2-5.2A2 2 0 0 1 7 6.6h10a2 2 0 0 1 1.8 1.2L21 13v3"/><path d="M3 16h18v2H3z"/><circle cx="7.5" cy="13" r="1.2"/><circle cx="16.5" cy="13" r="1.2"/>',
+  men: '<circle cx="12" cy="7.5" r="3.5"/><path d="M8.6 6.2c1-1.9 5.8-1.9 6.8 0"/><path d="M5 21v-1.5A5.5 5.5 0 0 1 10.5 14h3a5.5 5.5 0 0 1 5.5 5.5V21"/>',
+  women: '<circle cx="12" cy="7.5" r="3.5"/><path d="M8.5 8c0 4-1.5 5.5-2.5 6.5M15.5 8c0 4 1.5 5.5 2.5 6.5"/><path d="M5 21v-1A6 6 0 0 1 11 14h2a6 6 0 0 1 6 6v1"/>',
+  groom: '<path d="M4 7.5l6.5 3.5L4 14.5z"/><path d="M20 7.5L13.5 11l6.5 3.5z"/><rect x="10.5" y="9.5" width="3" height="3" rx="1"/><path d="M12 15v5"/>',
   book: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/><path d="M8 14h2M14 14h2M8 17h2"/>',
 };
 const tileIc = n => `<svg class="ti" viewBox="0 0 24 24" aria-hidden="true">${TILE_ICONS[n]}</svg>`;
-const HOME_TILES = [['cut', 'Haircut', 'openCode'], ['facial', 'Facial', 'openCode'], ['ring', 'Bride & groom', 'go:#/k/wedding/bridal'], ['mehendi', 'Mehendi', 'go:#/k/wedding/mehendi'], ['car', 'Car rent', 'carSoon']];
+const HOME_TILES = [['men', "Men's", 'openCode'], ['women', "Women's", 'openCode'], ['ring', 'Bride', 'go:#/k/wedding/bride'], ['groom', 'Grooming', 'go:#/k/wedding/groom']];
 /** A salon chair on a soft indigo shape, with the logo's orange tick (drawn, so it loads instantly). */
 const CHAIR_ART = `<svg class="kh-chair" viewBox="0 0 200 210" aria-hidden="true">
   <path d="M38 22C88-4 176 8 194 64s-6 122-58 138S14 196 8 132 -10 48 38 22z" fill="#EEECFE"/>
@@ -824,7 +827,7 @@ function viewMySalons() {
         <div class="kh-art">${CHAIR_ART}</div>
       </div>
     </section>
-    <div class="kh-tiles">${HOME_TILES.map(([k, l, a]) => `<button class="kh-tile${k === 'car' ? ' soon' : ''}" ${a.startsWith('go:') ? `data-act="go" data-href="${a.slice(3)}"` : `data-act="${a}"`}>${tileIc(k)}<span>${l}</span>${k === 'car' ? '<em>Soon</em>' : ''}</button>`).join('')}</div>
+    <div class="kh-tiles">${HOME_TILES.map(([k, l, a]) => `<button class="kh-tile" ${a.startsWith('go:') ? `data-act="go" data-href="${a.slice(3)}"` : `data-act="${a}"`}>${tileIc(k)}<span>${l}</span></button>`).join('')}</div>
     <button class="kh-book" data-act="openCode"><span class="kb-ic">${tileIc('book')}</span><span class="grow"><b>Book at my salon</b><small>Enter your salon's 6-digit Ykyoo code to book</small></span><span class="kb-go">${ic('right', 'sm')}</span></button>
     ${upcoming.length ? `<div class="section-head"><h2>Coming up</h2><a class="small" href="#/k/bookings">All bookings</a></div>${upcoming.slice(0, 2).map(myBookingRow).join('')}` : ''}
     ${salons.length ? `<div class="section-head"><h2>Your salons</h2><span>${salons.length}</span></div>${salons.map(s => `<article class="salon-card" data-act="go" data-href="#/k/salon/${s.id}">
@@ -841,17 +844,23 @@ const artistCard = a => `<article class="list-item tap artist-card" data-act="go
   <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(a.name)}</h4><p class="ellipsis">${ART_SERVICE[a.service]} · ${a.gender === 'gents' ? 'Gents' : 'Ladies'}${a.salon ? ` · ${esc(a.salon.name)}` : ''}</p>
   <p class="ellipsis small muted">${esc(a.area || a.city)}${a.priceFrom ? ` · from ${inr(a.priceFrom)}` : ''}</p></div>${ic('right', 'sm')}</article>`;
 /** Bride & groom stylists or mehendi artists, with filters. */
+const ART_SERVICES = [['all', 'All'], ['bride', 'Bride'], ['groom', 'Groom'], ['mehendi', 'Mehendi']];
+const ART_GENDERS = [['all', 'Ladies & gents'], ['ladies', 'Ladies'], ['gents', 'Gents']];
+const ART_TITLE = { all: 'Wedding artists', bride: 'Bride', groom: 'Grooming', mehendi: 'Mehendi' };
+/** Wedding artists: the Bride and Grooming tiles open this list on their kind; Mehendi is a chip here. */
 function viewArtistList(kind) {
   if (!art.list) { loadArtists().then(render).catch(e => toast(e.message)); return viewInviteLoading(); }
-  const bridal = kind !== 'mehendi';
-  const filters = bridal ? [['all', 'All'], ['bride', 'Bride'], ['groom', 'Groom'], ['ladies', 'Ladies'], ['gents', 'Gents']] : [['all', 'All'], ['ladies', 'Ladies'], ['gents', 'Gents']];
-  if (!filters.some(f => f[0] === art.filter)) art.filter = 'all';
-  const f = art.filter;
-  const list = art.list.filter(a => (bridal ? a.service !== 'mehendi' : a.service === 'mehendi') && (f === 'all' || a.service === f || a.gender === f));
+  if (art.kind !== kind) { art.kind = kind; art.filter = ART_SERVICES.some(x => x[0] === kind) ? kind : 'all'; art.gender = 'all'; }
+  if (!ART_SERVICES.some(x => x[0] === art.filter)) art.filter = 'all';
+  if (!ART_GENDERS.some(x => x[0] === art.gender)) art.gender = 'all';
+  const f = art.filter, g = art.gender;
+  const list = art.list.filter(a => (f === 'all' || a.service === f) && (g === 'all' || a.gender === g));
+  const chip = (k, l, attr, on) => `<button class="chip ${on ? 'on' : ''}" data-act="artistFilter" ${attr}="${k}">${l}</button>`;
   return `<div class="screen">
-    <div class="pagebar"><button class="icon-btn" data-act="go" data-href="#/k">${ic('back')}</button><div class="grow" style="min-width:0"><h1>${bridal ? 'Bride & groom' : 'Mehendi'}</h1><p class="muted small">Book a full day in advance. The artist confirms.</p></div></div>
-    <div class="chips scroll-x">${filters.map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="artistFilter" data-k="${k}">${l}</button>`).join('')}</div>
-    ${list.length ? list.map(artistCard).join('') : `<div class="empty"><div class="e">${bridal ? '💍' : '🌿'}</div><h3>No ${bridal ? 'stylists' : 'mehendi artists'} here yet</h3><p>Artists in Kondotty are joining Ykyoo. Please check again soon.</p></div>`}
+    <div class="pagebar"><button class="icon-btn" data-act="go" data-href="#/k">${ic('back')}</button><div class="grow" style="min-width:0"><h1>${ART_TITLE[f]}</h1><p class="muted small">Book a full day in advance. The artist confirms.</p></div></div>
+    <div class="chips scroll-x">${ART_SERVICES.map(([k, l]) => chip(k, l, 'data-k', f === k)).join('')}</div>
+    <div class="chips scroll-x mt8">${ART_GENDERS.map(([k, l]) => chip(k, l, 'data-g', g === k)).join('')}</div>
+    ${list.length ? list.map(artistCard).join('') : `<div class="empty"><div class="e">${f === 'mehendi' ? '🌿' : '💍'}</div><h3>No ${f === 'mehendi' ? 'mehendi artists' : 'artists'} here yet</h3><p>Artists in Kondotty are joining Ykyoo. Please check again soon.</p></div>`}
   </div>${tabbar('k', 'home')}`;
 }
 /** One artist: details and the days they are free; pick a day and send a request. */
@@ -2289,7 +2298,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : 
     openSheet(`<h2>Book at my salon</h2><p class="sub">Ask your salon for their 6-digit Ykyoo code. You can look around and pick a time first; we ask you to sign in only when you send the request.</p>${codeBoxHTML('', 'Your salon\'s code')}`);
     setTimeout(() => document.querySelector('#sheetRoot [name=code]')?.focus(), 50);
   },
-  artistFilter: el => { art.filter = el.dataset.k; render(); },
+  artistFilter: el => { if (el.dataset.g) art.gender = el.dataset.g; else art.filter = el.dataset.k; render(); },
   artistDay: el => { art.pick[el.dataset.id] = el.dataset.d; render(); setTimeout(() => document.querySelector('[data-form="artistRequest"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); },
   artistAnswer: async el => {
     if (el.dataset.a === 'decline' && !confirm('Decline this request? The customer is told the day is not available.')) return;
@@ -2311,7 +2320,6 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : 
     await api(`/artist-bookings/${el.dataset.id}/cancel`, { method: 'POST' });
     closeSheet(); await loadMine(); render(); toast('Cancelled');
   },
-  carSoon: () => openSheet(`<h2>Car rent is coming soon</h2><p class="sub">Ykyoo starts with salon bookings in Kondotty. Car rent will be added to the app later.</p><button class="btn block" data-act="closeSheet">OK</button>`),
   removeSalon: async (el, e) => {
     e?.stopPropagation();
     const s = salonById(el.dataset.id); if (!s || !confirm(`Remove ${s.name} from your salons? You can add it again with its code.`)) return;
