@@ -137,7 +137,8 @@ function rolesOf(user) {
   if (owned) return { role: 'owner', salonId: owned.id, barberId: null };
   const b = user.phone && db.prepare('SELECT id, salon_id FROM barbers WHERE phone = ? AND deleted = 0 ORDER BY active DESC LIMIT 1').get(user.phone);
   if (b) return { role: 'barber', salonId: b.salon_id, barberId: b.id };
-  return { role: null, salonId: null, barberId: null };
+  const a = db.prepare('SELECT id FROM artists WHERE user_id = ?').get(user.id);
+  return { role: null, salonId: null, barberId: null, artistId: a ? a.id : null };
 }
 
 /* ---------------- notifications & live queue ---------------- */
@@ -924,6 +925,173 @@ route('POST', '/api/my/salons', { auth: true }, ctx => {
 route('DELETE', '/api/my/salons/:id', { auth: true }, ctx => {
   db.prepare('DELETE FROM customer_salons WHERE user_id = ? AND salon_id = ?').run(ctx.user.id, ctx.params.id);
   return { ok: true };
+});
+/* ---------------- Wedding artists: bride & groom stylists and mehendi artists ----------------
+   Full-day work: a customer picks an artist and a free day (from tomorrow, up to a year ahead) and sends a request;
+   the artist (or, for a salon's artist, the salon owner) accepts or declines. One accepted booking per artist per day;
+   accepting one declines the other requests for that day. Artists are listed publicly (no salon code needed). */
+const ARTIST_SERVICES = ['bride', 'groom', 'mehendi'];
+const ARTIST_GENDERS = ['ladies', 'gents'];
+const ARTIST_DAYS = 365;
+const niceDate = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+function artistOut(a) {
+  const salon = a.salon_id ? db.prepare('SELECT id, name, area, city FROM salons WHERE id = ?').get(a.salon_id) : null;
+  return { id: a.id, name: a.name, service: a.service, gender: a.gender, city: a.city, area: a.area, about: a.about, priceFrom: a.price_from,
+    hue: a.hue, active: !!a.active, barberId: a.barber_id || null, photoV: a.barber_id ? (db.prepare('SELECT photo_v FROM barbers WHERE id = ?').get(a.barber_id)?.photo_v || 0) : 0,
+    salon: salon ? { id: salon.id, name: salon.name, area: salon.area, city: salon.city } : null };
+}
+const bookedDays = (aid, from) => db.prepare("SELECT DISTINCT date FROM artist_bookings WHERE artist_id = ? AND status = 'accepted' AND date >= ? ORDER BY date").all(aid, from).map(r => r.date);
+const ARTIST_SELECT = `SELECT ab.*, a.name AS artist_name, a.service AS artist_service FROM artist_bookings ab JOIN artists a ON a.id = ab.artist_id`;
+const artistBookingOut = r => ({ id: r.id, code: r.code, artistId: r.artist_id, artistName: r.artist_name, service: r.artist_service, date: r.date, note: r.note,
+  status: r.status, customerName: r.customer_name, customerPhone: r.customer_phone, cancelledBy: r.cancelled_by, createdAt: r.created_at, answeredAt: r.answered_at });
+function artistDate(v) {
+  const d = String(v || ''), today = U.istNow().date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d <= today || d > U.addDays(today, ARTIST_DAYS)) throw new HttpError(400, 'Please pick a day from tomorrow onwards');
+  return d;
+}
+/** Who answers an artist's requests: their own account, or the salon owner and the barber's own sign-in. */
+function artistUsers(a) {
+  const ids = new Set();
+  if (a.user_id) ids.add(a.user_id);
+  if (a.salon_id) { const o = db.prepare('SELECT owner_id FROM salons WHERE id = ?').get(a.salon_id); if (o) ids.add(o.owner_id); }
+  if (a.barber_id) { const b = db.prepare('SELECT phone FROM barbers WHERE id = ?').get(a.barber_id); const u = b?.phone && db.prepare('SELECT id FROM users WHERE phone = ?').get(b.phone); if (u) ids.add(u.id); }
+  return [...ids];
+}
+/** The artists the signed-in person answers for. */
+function myArtists(user) {
+  return db.prepare(`SELECT a.* FROM artists a LEFT JOIN salons s ON s.id = a.salon_id LEFT JOIN barbers b ON b.id = a.barber_id
+    WHERE a.user_id = ? OR s.owner_id = ? OR (b.phone IS NOT NULL AND b.phone = ? AND b.deleted = 0)`).all(user.id, user.id, user.phone || '#');
+}
+function tellUser(userId, title, body, url, emailLines) {
+  if (!userId) return;
+  db.prepare('INSERT INTO notifications (id, user_id, booking_id, kind, title, body, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?)')
+    .run(U.newId('n'), userId, 'artist', title, body, Date.now());
+  push.pushToUser(userId, { title, body, tag: 'artist-' + Date.now(), url });
+  const u = db.prepare('SELECT email, phone FROM users WHERE id = ?').get(userId);
+  if (u && u.email && !u.phone && emailLines) mail.sendMailLater(u.email, title, { title, lines: emailLines, button: { label: 'Open Ykyoo', url: `${APP_URL}/${url}` } });
+}
+const activeArtist = id => db.prepare('SELECT a.* FROM artists a LEFT JOIN salons s ON s.id = a.salon_id LEFT JOIN barbers b ON b.id = a.barber_id WHERE a.id = ? AND a.active = 1 AND (a.salon_id IS NULL OR s.approved = 1) AND (a.barber_id IS NULL OR (b.deleted = 0 AND b.active = 1))').get(id);
+
+route('GET', '/api/artists', () => ({ artists: db.prepare(`SELECT a.* FROM artists a LEFT JOIN salons s ON s.id = a.salon_id LEFT JOIN barbers b ON b.id = a.barber_id
+  WHERE a.active = 1 AND (a.salon_id IS NULL OR s.approved = 1) AND (a.barber_id IS NULL OR (b.deleted = 0 AND b.active = 1)) ORDER BY a.created_at`).all().map(artistOut) }));
+route('GET', '/api/artists/:id', ctx => {
+  const a = activeArtist(ctx.params.id); if (!a) throw new HttpError(404, 'This artist is not taking bookings on Ykyoo right now');
+  const today = U.istNow().date;
+  return { today, artist: artistOut(a), booked: bookedDays(a.id, today) };
+});
+route('POST', '/api/artist-bookings', { auth: true }, ctx => {
+  const b = ctx.body;
+  const a = activeArtist(String(b.artistId || '')); if (!a) throw new HttpError(404, 'This artist is not taking bookings on Ykyoo right now');
+  if (artistUsers(a).includes(ctx.user.id)) throw new HttpError(400, 'You can\'t book yourself');
+  const date = artistDate(b.date);
+  const name = str(b.name || ctx.user.name, { field: 'your name', min: 2, max: 40 });
+  const note = str(b.note, { field: 'a note', max: 300, required: false });
+  const id = U.newId('w'), code = String(crypto.randomInt(100000, 1000000));
+  tx(() => {
+    if (bookedDays(a.id, date).includes(date)) throw new HttpError(409, `${a.name} is booked on that day. Please pick another day.`);
+    if (db.prepare("SELECT 1 FROM artist_bookings WHERE artist_id = ? AND user_id = ? AND date = ? AND status IN ('requested', 'accepted')").get(a.id, ctx.user.id, date))
+      throw new HttpError(409, 'You already sent a request for this day');
+    db.prepare('INSERT INTO artist_bookings (id, code, artist_id, user_id, customer_name, customer_phone, date, note, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, code, a.id, ctx.user.id, name, ctx.user.contact_phone || ctx.user.phone || '', date, note, 'requested', Date.now());
+  });
+  artistUsers(a).forEach(uid => tellUser(uid, '💍 New booking request', `${name} asks ${a.name} for ${niceDate(date)}. Open Ykyoo to accept or decline.`, '#/o/artist'));
+  return { booking: artistBookingOut(db.prepare(`${ARTIST_SELECT} WHERE ab.id = ?`).get(id)) };
+});
+route('GET', '/api/my/artist-bookings', { auth: true }, ctx => ({
+  bookings: db.prepare(`${ARTIST_SELECT} WHERE ab.user_id = ? ORDER BY ab.date DESC LIMIT 100`).all(ctx.user.id).map(artistBookingOut),
+}));
+route('POST', '/api/artist-bookings/:id/cancel', { auth: true }, ctx => {
+  const r = db.prepare(`${ARTIST_SELECT} WHERE ab.id = ? AND ab.user_id = ?`).get(ctx.params.id, ctx.user.id);
+  if (!r) throw new HttpError(404, 'Booking not found');
+  if (!['requested', 'accepted'].includes(r.status) || r.date <= U.istNow().date) throw new HttpError(400, 'This booking can no longer be cancelled here. Please call the artist.');
+  db.prepare("UPDATE artist_bookings SET status = 'cancelled', cancelled_by = 'customer' WHERE id = ?").run(r.id);
+  const a = db.prepare('SELECT * FROM artists WHERE id = ?').get(r.artist_id);
+  artistUsers(a).forEach(uid => tellUser(uid, 'Booking cancelled', `${r.customer_name} cancelled ${a.name}'s booking for ${niceDate(r.date)}. The day is free again.`, '#/o/artist'));
+  return { ok: true };
+});
+/* the artist's side (an independent artist, a salon owner or a barber who is an artist) */
+route('GET', '/api/artist/me', { auth: true }, ctx => {
+  const list = myArtists(ctx.user), today = U.istNow().date;
+  const ids = list.map(a => a.id);
+  return { today, artists: list.map(artistOut),
+    bookings: ids.length ? db.prepare(`${ARTIST_SELECT} WHERE ab.artist_id IN (${ids.map(() => '?').join(',')}) AND ab.date >= ? ORDER BY ab.date, ab.created_at`).all(...ids, today).map(artistBookingOut) : [] };
+});
+route('POST', '/api/artist/bookings/:id/:act', { auth: true }, ctx => {
+  const act = ctx.params.act;
+  if (!['accept', 'decline'].includes(act)) throw new HttpError(404, 'Not found');
+  const r = db.prepare(`${ARTIST_SELECT} WHERE ab.id = ?`).get(ctx.params.id);
+  const a = r && myArtists(ctx.user).find(x => x.id === r.artist_id);
+  if (!a) throw new HttpError(404, 'Booking not found');
+  if (r.status !== 'requested') throw new HttpError(400, 'This request was already answered or cancelled');
+  if (act === 'accept') {
+    let others = [];
+    tx(() => {
+      if (bookedDays(a.id, r.date).includes(r.date)) throw new HttpError(409, `${a.name} already has a booking on this day`);
+      db.prepare("UPDATE artist_bookings SET status = 'accepted', answered_at = ? WHERE id = ?").run(Date.now(), r.id);
+      others = db.prepare("SELECT user_id FROM artist_bookings WHERE artist_id = ? AND date = ? AND status = 'requested'").all(a.id, r.date);
+      db.prepare("UPDATE artist_bookings SET status = 'rejected', answered_at = ? WHERE artist_id = ? AND date = ? AND status = 'requested'").run(Date.now(), a.id, r.date);
+    });
+    tellUser(r.user_id, '💍 Booking accepted', `${a.name} accepted your booking for ${niceDate(r.date)}.`, '#/k/bookings', [`${a.name} accepted your booking for ${niceDate(r.date)}.`, 'Call them to plan the day.']);
+    others.forEach(o => tellUser(o.user_id, 'Day not available', `${a.name} is booked on ${niceDate(r.date)}. Please pick another day.`, '#/k/bookings', [`${a.name} is booked on ${niceDate(r.date)}.`, 'Please pick another day.']));
+  } else {
+    db.prepare("UPDATE artist_bookings SET status = 'rejected', answered_at = ? WHERE id = ?").run(Date.now(), r.id);
+    tellUser(r.user_id, 'Day not available', `${a.name} can't take ${niceDate(r.date)}. Please pick another day.`, '#/k/bookings', [`${a.name} can't take ${niceDate(r.date)}.`, 'Please pick another day.']);
+  }
+  return { ok: true };
+});
+function artistInput(b, prev = {}) {
+  return {
+    service: ARTIST_SERVICES.includes(b.service) ? b.service : prev.service || 'bride',
+    gender: ARTIST_GENDERS.includes(b.gender) ? b.gender : prev.gender || 'ladies',
+    about: b.about != null ? str(b.about, { field: 'about', max: 400, required: false }) : prev.about || '',
+    priceFrom: b.priceFrom != null ? Math.max(0, Math.min(1000000, parseInt(b.priceFrom, 10) || 0)) : prev.price_from || 0,
+  };
+}
+route('PATCH', '/api/artist/:id', { auth: true }, ctx => {
+  const a = myArtists(ctx.user).find(x => x.id === ctx.params.id); if (!a) throw new HttpError(404, 'Not found');
+  const d = artistInput(ctx.body, a);
+  const active = ctx.body.active != null ? (ctx.body.active ? 1 : 0) : a.active;
+  db.prepare('UPDATE artists SET service = ?, gender = ?, about = ?, price_from = ?, active = ? WHERE id = ?').run(d.service, d.gender, d.about, d.priceFrom, active, a.id);
+  return { artist: artistOut(db.prepare('SELECT * FROM artists WHERE id = ?').get(a.id)) };
+});
+/* Salon owner: mark a barber/stylist as a wedding artist (or not). A salon can have several. */
+route('PUT', '/api/owner/barbers/:id/artist', { owner: true }, ctx => {
+  const b = ownedBarber(ctx);
+  const prev = db.prepare('SELECT * FROM artists WHERE barber_id = ?').get(b.id);
+  if (!ctx.body.on) { if (prev) db.prepare('UPDATE artists SET active = 0 WHERE id = ?').run(prev.id); return { artist: prev ? artistOut({ ...prev, active: 0 }) : null }; }
+  const d = artistInput(ctx.body, prev || {});
+  if (prev) db.prepare('UPDATE artists SET name = ?, service = ?, gender = ?, about = ?, price_from = ?, city = ?, area = ?, active = 1 WHERE id = ?')
+    .run(b.name, d.service, d.gender, d.about, d.priceFrom, ctx.salon.city, ctx.salon.area, prev.id);
+  else db.prepare('INSERT INTO artists (id, salon_id, barber_id, name, service, gender, city, area, about, price_from, hue, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(U.newId('a'), ctx.salon.id, b.id, b.name, d.service, d.gender, ctx.salon.city, ctx.salon.area, d.about, d.priceFrom, U.hashHue(b.name), Date.now());
+  return { artist: artistOut(db.prepare('SELECT * FROM artists WHERE barber_id = ?').get(b.id)) };
+});
+route('GET', '/api/owner/artists', { owner: true }, ctx => ({ artists: db.prepare('SELECT * FROM artists WHERE salon_id = ?').all(ctx.salon.id).map(artistOut) }));
+/* Ykyoo team adds an independent artist (no salon): their mobile and a first password, like a salon owner */
+route('POST', '/api/admin/artists', { auth: true }, ctx => {
+  requireAdmin(ctx);
+  const b = ctx.body;
+  const name = str(b.name, { field: 'the artist\'s name', min: 2, max: 40 });
+  const phone = phoneOf(b.phone, 'the artist\'s 10-digit mobile number');
+  const password = passwordOf(b.password, 'first password');
+  const d = artistInput(b);
+  const city = CITIES[b.city] ? b.city : 'Kondotty';
+  const area = str(b.area, { field: 'the area', max: 40, required: false });
+  if (ADMIN_PHONES.has(phone)) throw new HttpError(400, 'That is a Ykyoo admin number. Use the artist\'s own number.');
+  const existing = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
+  if (existing && (db.prepare('SELECT 1 FROM salons WHERE owner_id = ?').get(existing.id) || db.prepare('SELECT 1 FROM artists WHERE user_id = ?').get(existing.id)))
+    throw new HttpError(400, 'That number already has a salon or artist account on Ykyoo.');
+  if (db.prepare('SELECT 1 FROM barbers WHERE phone = ? AND deleted = 0').get(phone)) throw new HttpError(400, 'That number is a barber at a salon on Ykyoo. Ask the salon owner to mark them as an artist instead.');
+  const id = U.newId('a');
+  tx(() => {
+    let uid = existing?.id;
+    if (existing) db.prepare('UPDATE users SET name = ?, password_hash = ?, must_change_pw = 1 WHERE id = ?').run(name, hashSecret(password), existing.id);
+    else { uid = U.newId('u'); db.prepare('INSERT INTO users (id, phone, name, created_at, password_hash, must_change_pw) VALUES (?, ?, ?, ?, ?, 1)').run(uid, phone, name, Date.now(), hashSecret(password)); }
+    db.prepare('INSERT INTO artists (id, user_id, name, service, gender, city, area, about, price_from, hue, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, uid, name, d.service, d.gender, city, area, d.about, d.priceFrom, U.hashHue(name), Date.now());
+  });
+  forgetPhone(phone);
+  return { artist: artistOut(db.prepare('SELECT * FROM artists WHERE id = ?').get(id)) };
 });
 /** Owner: make a new link (the old one stops working). */
 route('POST', '/api/owner/salon/invite', { owner: true }, ctx => {

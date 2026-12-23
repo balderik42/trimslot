@@ -167,6 +167,25 @@ addColumn('bookings', 'hold_until', 'INTEGER');       // status 'requested': the
 addColumn('bookings', 'reject_reason', 'TEXT');
 db.exec("CREATE INDEX IF NOT EXISTS idx_bookings_requested ON bookings(status, hold_until)");
 
+/* ---- v6: wedding artists: bride & groom stylists and mehendi artists. Full-day work booked in advance, one booking
+   a day. An artist is either a salon's barber/stylist marked as an artist (barber_id, salon_id; the salon owner and that
+   barber answer requests) or an independent artist with their own sign-in (user_id; mobile + password, then PIN). ---- */
+db.exec(`
+CREATE TABLE IF NOT EXISTS artists (
+  id TEXT PRIMARY KEY, user_id TEXT UNIQUE REFERENCES users(id), salon_id TEXT REFERENCES salons(id), barber_id TEXT UNIQUE REFERENCES barbers(id),
+  name TEXT NOT NULL, service TEXT NOT NULL DEFAULT 'bride', gender TEXT NOT NULL DEFAULT 'ladies',
+  city TEXT NOT NULL, area TEXT NOT NULL DEFAULT '', about TEXT NOT NULL DEFAULT '', price_from INTEGER NOT NULL DEFAULT 0,
+  hue INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS artist_bookings (
+  id TEXT PRIMARY KEY, code TEXT NOT NULL, artist_id TEXT NOT NULL REFERENCES artists(id), user_id TEXT REFERENCES users(id),
+  customer_name TEXT NOT NULL, customer_phone TEXT NOT NULL DEFAULT '', date TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'requested', cancelled_by TEXT, created_at INTEGER NOT NULL, answered_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_artist_bookings_artist ON artist_bookings(artist_id, date);
+CREATE INDEX IF NOT EXISTS idx_artist_bookings_user ON artist_bookings(user_id);
+`);
+
 /** Run fn inside a write transaction. */
 function tx(fn) {
   db.exec('BEGIN IMMEDIATE');

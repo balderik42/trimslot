@@ -255,7 +255,15 @@ async function addSalonCode(code) {
   if (!my.salons.some(x => x.salon.id === d.salon.id)) my.salons.push(d);
   return d.salon;
 }
-async function loadMine() { db.mine = token ? (await api('/my/bookings')).bookings : []; }
+async function loadMine() {
+  db.mine = token ? (await api('/my/bookings')).bookings : [];
+  art.mine = token ? (await api('/my/artist-bookings').catch(() => ({ bookings: [] }))).bookings : [];
+}
+/* ---- Wedding artists (bride & groom stylists, mehendi): full-day bookings requested in advance ---- */
+const art = { list: null, detail: {}, mine: [], me: null, pick: {}, filter: 'all', loading: false };
+const ART_SERVICE = { bride: 'Bride stylist', groom: 'Groom stylist', mehendi: 'Mehendi artist' };
+async function loadArtists() { if (art.loading) return; art.loading = true; try { art.list = (await api('/artists')).artists; } finally { art.loading = false; } }
+async function loadArtistMe() { art.me = token && ui.user && ui.user.phone ? await api('/artist/me').catch(() => null) : null; }
 async function loadStaff() {
   if (!token || !ui.role) { db.staffBookings = []; db.team = []; return; }
   const [b, t] = await Promise.all([api('/staff/bookings'), api('/staff/team')]);
@@ -280,12 +288,12 @@ async function loadNotifications(alert) {
     }
   }
 }
-async function refreshAll(alert) { await loadPublic(); await Promise.all([loadMine(), loadStaff(), loadNotifications(alert), loadMySalons()]); }
+async function refreshAll(alert) { await loadPublic(); await Promise.all([loadMine(), loadStaff(), loadNotifications(alert), loadMySalons(), loadArtistMe()]); }
 function setSession(r) {
   if (r.token) setToken(r.token);
-  ui.user = r.user; ui.role = r.role || null; ui.roleSalonId = r.salonId || null; ui.barberId = r.barberId || null; ui.isAdmin = !!r.isAdmin; saveUI();
+  ui.user = r.user; ui.role = r.role || null; ui.roleSalonId = r.salonId || null; ui.barberId = r.barberId || null; ui.artistId = r.artistId || null; ui.isAdmin = !!r.isAdmin; saveUI();
 }
-function clearUser() { my.salons = []; ui.user = null; ui.role = null; ui.isAdmin = false; ui.roleSalonId = null; ui.barberId = null; saveUI(); db.mine = []; db.staffBookings = []; db.team = []; db.notifications = []; }
+function clearUser() { art.mine = []; art.me = null; ui.artistId = null; my.salons = []; ui.user = null; ui.role = null; ui.isAdmin = false; ui.roleSalonId = null; ui.barberId = null; saveUI(); db.mine = []; db.staffBookings = []; db.team = []; db.notifications = []; }
 
 let ui = Object.assign({ mode: null, loc: null, user: null, role: null, roleSalonId: null, barberId: null, isAdmin: false, askedLoc: false }, (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (e) { return {}; } })());
 const saveUI = () => localStorage.setItem(UI_KEY, JSON.stringify(ui));
@@ -588,6 +596,7 @@ function viewSalon(id) {
     <div class="scroll-x" style="padding-bottom:10px">
       ${barbers.map(b => { const br = barberRating(b.id); return `<button class="barber-card" data-act="barberSheet" data-id="${b.id}">${barberAvatar(b)}<h4 class="ellipsis">${esc(b.name)}</h4><p class="ellipsis">${esc(b.specialty || 'Stylist')}</p><div>${ratingHTML(br)}</div></button>`; }).join('') || '<p class="muted small">No stylists listed yet.</p>'}
     </div>
+    ${inviteMode() ? salonArtistsHTML(s.id) : ''}
 
     <div class="section-head" style="margin-bottom:0"><h2>Services</h2><span>Tap to add</span></div>
     ${cats.map(c => `<div class="svc-group"><h3>${esc(c)}</h3>${svcs.filter(v => v.category === c).map(v => svcRow(v, cartOf(s.id).includes(v.id))).join('')}</div>`).join('')}
@@ -779,13 +788,15 @@ function viewCustomerSignIn() {
 const TILE_ICONS = {
   cut: '<circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.2 15.8 18 4M15.8 15.8 6 4"/>',
   beard: '<path d="M6 4v6a6 6 0 0 0 12 0V4"/><path d="M6 10c2 1.5 4 2 6 2s4-.5 6-2"/><path d="M9 17c1 1.5 2 2.5 3 4 1-1.5 2-2.5 3-4"/>',
+  ring: '<circle cx="12" cy="15" r="6"/><path d="M9 4h6l-1.5 3h-3z"/><path d="M10.5 7l-.8 2.2M13.5 7l.8 2.2"/>',
+  mehendi: '<path d="M8 21v-6l-2-3V6.5a1.5 1.5 0 0 1 3 0V11M9 11V4.5a1.5 1.5 0 0 1 3 0V11M12 11V5.5a1.5 1.5 0 0 1 3 0V12M15 12V8a1.5 1.5 0 0 1 3 0v6c0 3-2 5-4 7"/><circle cx="12.5" cy="15.5" r="1.3"/>',
   colour: '<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/><path d="M9.5 15a2.5 2.5 0 0 0 2.5 2.5"/>',
   facial: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="2.5"/>',
   car: '<path d="M3 16v-3l2.2-5.2A2 2 0 0 1 7 6.6h10a2 2 0 0 1 1.8 1.2L21 13v3"/><path d="M3 16h18v2H3z"/><circle cx="7.5" cy="13" r="1.2"/><circle cx="16.5" cy="13" r="1.2"/>',
   book: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/><path d="M8 14h2M14 14h2M8 17h2"/>',
 };
 const tileIc = n => `<svg class="ti" viewBox="0 0 24 24" aria-hidden="true">${TILE_ICONS[n]}</svg>`;
-const HOME_TILES = [['cut', 'Haircut'], ['beard', 'Beard'], ['colour', 'Hair colour'], ['facial', 'Facial'], ['car', 'Car rent']];
+const HOME_TILES = [['cut', 'Haircut', 'openCode'], ['facial', 'Facial', 'openCode'], ['ring', 'Bride & groom', 'go:#/k/wedding/bridal'], ['mehendi', 'Mehendi', 'go:#/k/wedding/mehendi'], ['car', 'Car rent', 'carSoon']];
 /** A salon chair on a soft indigo shape, with the logo's orange tick (drawn, so it loads instantly). */
 const CHAIR_ART = `<svg class="kh-chair" viewBox="0 0 200 210" aria-hidden="true">
   <path d="M38 22C88-4 176 8 194 64s-6 122-58 138S14 196 8 132 -10 48 38 22z" fill="#EEECFE"/>
@@ -813,7 +824,7 @@ function viewMySalons() {
         <div class="kh-art">${CHAIR_ART}</div>
       </div>
     </section>
-    <div class="kh-tiles">${HOME_TILES.map(([k, l]) => `<button class="kh-tile${k === 'car' ? ' soon' : ''}" data-act="${k === 'car' ? 'carSoon' : 'openCode'}">${tileIc(k)}<span>${l}</span>${k === 'car' ? '<em>Soon</em>' : ''}</button>`).join('')}</div>
+    <div class="kh-tiles">${HOME_TILES.map(([k, l, a]) => `<button class="kh-tile${k === 'car' ? ' soon' : ''}" ${a.startsWith('go:') ? `data-act="go" data-href="${a.slice(3)}"` : `data-act="${a}"`}>${tileIc(k)}<span>${l}</span>${k === 'car' ? '<em>Soon</em>' : ''}</button>`).join('')}</div>
     <button class="kh-book" data-act="openCode"><span class="kb-ic">${tileIc('book')}</span><span class="grow"><b>Book at my salon</b><small>Enter your salon's 6-digit Ykyoo code to book</small></span><span class="kb-go">${ic('right', 'sm')}</span></button>
     ${upcoming.length ? `<div class="section-head"><h2>Coming up</h2><a class="small" href="#/k/bookings">All bookings</a></div>${upcoming.slice(0, 2).map(myBookingRow).join('')}` : ''}
     ${salons.length ? `<div class="section-head"><h2>Your salons</h2><span>${salons.length}</span></div>${salons.map(s => `<article class="salon-card" data-act="go" data-href="#/k/salon/${s.id}">
@@ -824,6 +835,94 @@ function viewMySalons() {
         <div class="row between mt12"><span class="muted small">Tap to book</span><span class="btn sm">Book</span></div></div>
     </article>`).join('')}` : `<p class="hint center mt16">Ask your salon for their 6-digit Ykyoo code. You can look around and pick a time before you sign in.</p>`}
   </div>${tabbar('k', 'home')}`;
+}
+const artistAvatar = (a, cls = '') => a.barberId && a.photoV ? `<span class="avatar photo ${cls}" style="background-image:url('/api/photos/${esc(a.barberId)}?v=${Number(a.photoV)}')" role="img" aria-label="${esc(a.name)}"></span>` : avatar(a.name, cls);
+const artistCard = a => `<article class="list-item tap artist-card" data-act="go" data-href="#/k/artist/${a.id}">${artistAvatar(a)}
+  <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(a.name)}</h4><p class="ellipsis">${ART_SERVICE[a.service]} · ${a.gender === 'gents' ? 'Gents' : 'Ladies'}${a.salon ? ` · ${esc(a.salon.name)}` : ''}</p>
+  <p class="ellipsis small muted">${esc(a.area || a.city)}${a.priceFrom ? ` · from ${inr(a.priceFrom)}` : ''}</p></div>${ic('right', 'sm')}</article>`;
+/** Bride & groom stylists or mehendi artists, with filters. */
+function viewArtistList(kind) {
+  if (!art.list) { loadArtists().then(render).catch(e => toast(e.message)); return viewInviteLoading(); }
+  const bridal = kind !== 'mehendi';
+  const filters = bridal ? [['all', 'All'], ['bride', 'Bride'], ['groom', 'Groom'], ['ladies', 'Ladies'], ['gents', 'Gents']] : [['all', 'All'], ['ladies', 'Ladies'], ['gents', 'Gents']];
+  if (!filters.some(f => f[0] === art.filter)) art.filter = 'all';
+  const f = art.filter;
+  const list = art.list.filter(a => (bridal ? a.service !== 'mehendi' : a.service === 'mehendi') && (f === 'all' || a.service === f || a.gender === f));
+  return `<div class="screen">
+    <div class="pagebar"><button class="icon-btn" data-act="go" data-href="#/k">${ic('back')}</button><div class="grow" style="min-width:0"><h1>${bridal ? 'Bride & groom' : 'Mehendi'}</h1><p class="muted small">Book a full day in advance. The artist confirms.</p></div></div>
+    <div class="chips scroll-x">${filters.map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="artistFilter" data-k="${k}">${l}</button>`).join('')}</div>
+    ${list.length ? list.map(artistCard).join('') : `<div class="empty"><div class="e">${bridal ? '💍' : '🌿'}</div><h3>No ${bridal ? 'stylists' : 'mehendi artists'} here yet</h3><p>Artists in Kondotty are joining Ykyoo. Please check again soon.</p></div>`}
+  </div>${tabbar('k', 'home')}`;
+}
+/** One artist: details and the days they are free; pick a day and send a request. */
+function viewArtistProfile(id) {
+  const d = art.detail[id];
+  if (!d) { api('/artists/' + id).then(r => { art.detail[id] = r; render(); }).catch(e => { toast(e.message); go('#/k'); }); return viewInviteLoading(); }
+  const a = d.artist, booked = new Set(d.booked), pick = art.pick[id] || null;
+  const first = addDays(d.today, 1);
+  const days = Array.from({ length: 120 }, (_, i) => addDays(first, i));
+  const months = [];
+  days.forEach(k => { const m = k.slice(0, 7); let g = months.find(x => x.m === m); if (!g) months.push(g = { m, days: [] }); g.days.push(k); });
+  const mine = art.mine.find(b => b.artistId === id && b.date === pick && ['requested', 'accepted'].includes(b.status));
+  return `<div class="screen no-tab">
+    <div class="pagebar"><button class="icon-btn" data-act="back">${ic('back')}</button><div class="grow" style="min-width:0"><h1 class="ellipsis">${esc(a.name)}</h1></div></div>
+    <div class="card"><div class="profile-head">${artistAvatar(a, 'lg')}<div style="min-width:0"><h2 class="ellipsis">${esc(a.name)}</h2>
+      <p class="muted small">${ART_SERVICE[a.service]} · ${a.gender === 'gents' ? 'Gents' : 'Ladies'}</p>
+      <p class="muted small">${a.salon ? `${esc(a.salon.name)}, ` : ''}${esc(a.area || a.city)}</p>${a.priceFrom ? `<p class="small bold mt8">From ${inr(a.priceFrom)} a day</p>` : ''}</div></div>
+      ${a.about ? `<p class="small mt12">${esc(a.about)}</p>` : ''}</div>
+    <div class="section-head"><h2>Pick a day</h2><span>Full day</span></div>
+    ${months.map(g => { const d0 = parseKey(g.days[0]); return `<div class="cal-month"><h4>${MONTHS[d0.getMonth()]} ${d0.getFullYear()}</h4><div class="cal-grid">
+      ${DAYS.map(x => `<span class="cal-h">${x.slice(0, 2)}</span>`).join('')}${'<span></span>'.repeat(d0.getDay())}
+      ${g.days.map(k => { const b = booked.has(k); return `<button class="cal-day ${b ? 'booked' : ''} ${pick === k ? 'on' : ''}" ${b ? 'disabled aria-label="Booked"' : ''} data-act="artistDay" data-id="${id}" data-d="${k}">${parseKey(k).getDate()}</button>`; }).join('')}</div></div>`; }).join('')}
+    <p class="hint">Grey days are already booked.</p>
+    ${pick ? `<div class="card mt16"><h3 style="font-size:16px">${dateLabel(pick)}</h3>
+      ${mine ? `<p class="small mt8">You already sent a request for this day (${mine.status === 'accepted' ? 'accepted' : 'waiting for the artist'}).</p>` : `<form data-form="artistRequest" data-id="${id}" class="mt8">
+      <div class="field"><label>Note for ${esc(a.name.split(' ')[0])} <span class="muted">(optional)</span></label><textarea class="input" name="note" rows="3" maxlength="300" placeholder="e.g. Wedding at 11 AM in Kondotty, 2 people">${esc(art.note || '')}</textarea></div>
+      <button class="btn block" type="submit">Send request</button><p class="hint center mt8">${a.name.split(' ')[0]} confirms or declines. You pay the artist directly.</p></form>`}</div>` : ''}
+  </div>`;
+}
+function salonArtistsHTML(sid) {
+  if (!art.list) { loadArtists().then(render).catch(() => {}); return ''; }
+  const l = art.list.filter(a => a.salon && a.salon.id === sid);
+  return l.length ? `<div class="section-head"><h2>Wedding artists</h2><span>Full day</span></div>${l.map(artistCard).join('')}` : '';
+}
+const ART_STATUS = { requested: 'Waiting', accepted: 'Confirmed', rejected: 'Not available', cancelled: 'Cancelled' };
+const artistBookingRow = b => `<div class="list-item tap" data-act="artistBookingSheet" data-id="${b.id}"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div>
+  <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.artistName)}</h4><p class="ellipsis">${ART_SERVICE[b.service] || 'Wedding artist'} · full day</p></div>
+  <span class="status ${b.status === 'accepted' ? 'confirmed' : b.status}">${ART_STATUS[b.status] || b.status}</span></div>`;
+/** Requests for the wedding artists this person answers for (independent artist, salon owner or that barber). */
+function artistRequestsCard() {
+  const m = art.me; if (!m || !m.artists.length) return '';
+  const open = m.bookings.filter(b => b.status === 'requested'), up = m.bookings.filter(b => b.status === 'accepted');
+  const who = b => m.artists.length > 1 ? `${esc(b.artistName)} · ` : '';
+  return `<div class="card mt16"><h3 style="font-size:16px;margin-bottom:8px">💍 Wedding bookings</h3>
+    ${open.length ? open.map(b => `<div class="list-item"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div>
+      <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.customerName)}</h4><p class="ellipsis">${who(b)}${dateLabel(b.date)}${b.customerPhone ? ` · <a href="tel:+91${esc(b.customerPhone)}">+91 ${esc(b.customerPhone)}</a>` : ''}</p>${b.note ? `<p class="small">${esc(b.note)}</p>` : ''}
+      <div class="row mt8" style="gap:8px"><button class="btn sm" data-act="artistAnswer" data-id="${b.id}" data-a="accept">Accept</button><button class="btn sm ghost" data-act="artistAnswer" data-id="${b.id}" data-a="decline">Decline</button></div></div></div>`).join('') : '<p class="muted small">No new requests.</p>'}
+    ${up.length ? `<h4 class="mt16" style="font-size:14px">Confirmed</h4>${up.map(b => `<div class="list-item"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div><div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.customerName)}</h4><p class="ellipsis">${who(b)}${b.customerPhone ? `<a href="tel:+91${esc(b.customerPhone)}">+91 ${esc(b.customerPhone)}</a>` : ''}</p></div></div>`).join('')}` : ''}
+  </div>`;
+}
+/** Home of an independent artist (no salon): requests, confirmed days, profile. */
+function viewArtistHome() {
+  const m = art.me;
+  if (!m) { loadArtistMe().then(render); return viewInviteLoading(); }
+  const a = m.artists[0];
+  return `<div class="screen no-tab">
+    <div class="topbar"><div style="min-width:0"><small class="muted xs bold">${ART_SERVICE[a.service]}</small><h1 class="ellipsis" style="font-size:19px;font-weight:800">${esc(a.name)}</h1></div>
+      <button class="row small bold" data-act="artistActive" data-id="${a.id}" title="Taking bookings"><span class="switch ${a.active ? 'on' : ''}"></span></button></div>
+    ${a.active ? '' : `<div class="banner">You're not taking bookings. Customers can't see you.</div>`}
+    ${artistRequestsCard()}
+    <div class="card mt16"><h3 style="font-size:16px;margin-bottom:10px">Your profile</h3>${artistFormHTML(a, 'artistProfile')}</div>
+    <div class="card" style="padding:4px 16px">${legalMenuItems()}<button class="menu-item red" data-act="shopSignOut"><span class="mi">${ic('logout', 'sm')}</span><span class="grow">Sign out</span></button></div>
+  </div>`;
+}
+function artistFormHTML(a, form, extra = '') {
+  return `<form data-form="${form}" data-id="${a?.id || ''}">${extra}
+    <div class="grid2"><div class="field"><label>Works as</label><select name="service">${Object.entries(ART_SERVICE).map(([k, l]) => `<option value="${k}" ${a?.service === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label>For</label><select name="gender"><option value="ladies" ${a?.gender !== 'gents' ? 'selected' : ''}>Ladies</option><option value="gents" ${a?.gender === 'gents' ? 'selected' : ''}>Gents</option></select></div></div>
+    <div class="field"><label>Price from (₹ a day)</label><input class="input" name="priceFrom" type="number" min="0" max="1000000" value="${a?.priceFrom || ''}" placeholder="e.g. 15000"/></div>
+    <div class="field"><label>About</label><textarea class="input" name="about" rows="3" maxlength="400" placeholder="e.g. Bridal makeup and hair, 8 years">${esc(a?.about || '')}</textarea></div>
+    <button class="btn block" type="submit">Save</button></form>`;
 }
 function myBookingRow(b) {
   const waiting = b.status === 'requested';
@@ -898,9 +997,11 @@ function viewInviteBookings() {
   ];
   const row = b => { const st = inviteState(b); return `<div class="list-item tap" data-act="go" data-href="#/k/req/${b.id}"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div>
       <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.salonName)} · ${timeLabel(b.start)}</h4><p class="ellipsis">${svcNames(b)} · ${esc(b.barberName)} · ${inr(b.total)}</p></div><span class="status ${st}">${statusLabel(st)}</span></div>`; };
+  const wed = art.mine.filter(b => b.date >= today || ['requested', 'accepted'].includes(b.status));
   return `<div class="screen">
     <h1 class="page-title">Bookings</h1>
-    ${db.mine.length ? groups.filter(g => g[1].length).map(([t, l]) => `<div class="section-head"><h2>${t}</h2><span>${l.length}</span></div>${l.map(row).join('')}`).join('')
+    ${wed.length ? `<div class="section-head"><h2>Wedding</h2><span>${wed.length}</span></div>${wed.map(artistBookingRow).join('')}` : ''}
+    ${db.mine.length || wed.length ? groups.filter(g => g[1].length).map(([t, l]) => `<div class="section-head"><h2>${t}</h2><span>${l.length}</span></div>${l.map(row).join('')}`).join('')
       : `<div class="empty"><div class="e">🗓️</div><h3>No bookings yet</h3><p>Your requests and appointments will show up here.</p><button class="btn mt16" data-act="go" data-href="#/k">Book at my salon</button></div>`}
   </div>${tabbar('k', 'bookings')}`;
 }
@@ -1441,6 +1542,7 @@ function viewStaffDashboard() {
     ${isOwner() && s.accepting === false ? `<div class="banner" style="background:var(--danger-soft);color:var(--danger)">Online bookings are paused. Customers can't see your salon.</div>` : ''}
     ${me && ['off', 'ios-install'].includes(alertsStatus()) ? `<div class="banner">${ic('bell')}<span class="grow">Get a phone alert for every new booking, even when the app is closed.</span><button class="btn sm" data-act="${alertsStatus() === 'off' ? 'enableAlerts' : 'iosHelp'}">Turn on</button></div>` : ''}
     ${noSetup ? `<div class="banner">${ic('zap')}<span class="grow">Add at least one barber and one service so customers can book.</span><button class="btn sm" data-act="go" data-href="#/o/manage">Add</button></div>` : ''}
+    ${artistRequestsCard()}
 
     ${isOwner() && db.team.length > 1 ? `<div class="chips scroll-x" style="margin-top:4px">
       <button class="chip ${st.oBarber === 'all' ? 'on' : ''}" data-act="oBarber" data-id="all">${ic('users', 'sm')} All</button>
@@ -1572,12 +1674,13 @@ async function loadAdmin() {
 const ago = ms => { if (!ms) return '–'; const d = Math.floor((Date.now() - ms) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; };
 function viewAdmin() {
   const tab = st.aTab || 'overview';
-  const tabs = [['overview', 'Overview'], ['salons', 'Salons'], ['customers', 'Customers'], ['add', '+ Add salon']];
+  const tabs = [['overview', 'Overview'], ['salons', 'Salons'], ['customers', 'Customers'], ['add', '+ Add salon'], ['artist', '+ Add artist']];
   let body;
   if (!adminData.at) body = '<div class="splash" style="min-height:160px"><div class="spinner"></div></div>';
   else if (tab === 'salons') body = adminSalonsHTML();
   else if (tab === 'customers') body = adminCustomersHTML();
   else if (tab === 'add') body = adminAddHTML();
+  else if (tab === 'artist') body = adminAddArtistHTML();
   else body = adminOverviewHTML();
   return `<div class="screen no-tab admin">
     <div class="row between"><div><h1 class="page-title" style="margin:0">Dashboard</h1></div>
@@ -1645,6 +1748,15 @@ function adminAddHTML() {
       ${PW_INPUT('password', 'First password (tell the owner)', true)}
       <button class="btn block mt8" type="submit">${ic('plus', 'sm')} Add salon</button>
     </form></div>`;
+}
+function adminAddArtistHTML() {
+  return `<div class="card mt16"><h3 style="font-size:17px;font-weight:800">Add an independent artist</h3>
+    <p class="hint" style="margin:4px 0 14px">For a bride or groom stylist or a mehendi artist who works on their own. A salon's own stylists are marked as artists by the salon owner (My Salon → the barber → Wedding artist). The artist signs in under "I own or work at a salon" with this mobile and first password.</p>
+    ${artistFormHTML(null, 'adminAddArtist', `<div class="field"><label>Name</label><input class="input" name="name" required maxlength="40"/></div>
+      <div class="field"><label>Mobile (they sign in with it)</label><div class="phone-wrap"><span>+91</span><input name="phone" required inputmode="numeric" maxlength="10"/></div></div>
+      ${PW_INPUT('password', 'First password (tell the artist)', true)}
+      <div class="grid2"><div class="field"><label>City</label><select name="city">${Object.keys(CITIES).map(k => `<option ${k === DEFAULT_CITY ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>
+        <div class="field"><label>Area</label><input class="input" name="area" maxlength="40" placeholder="e.g. Market Road"/></div></div>`)}</div>`;
 }
 /** Delete a salon: shows what goes, blocks while customers have upcoming bookings, asks for the name. */
 function adminDeleteSheet(d) {
@@ -1787,9 +1899,22 @@ function barberFormSheet(b) {
       ${b?.phone ? `<button type="button" class="btn ghost block mt8" data-act="barberPw" data-id="${b.id}">🔑 ${b.hasPin ? 'Reset password' : 'Set password for app login'}</button>` : ''}</div>
     <div class="field"><label class="row between">Services this barber does <button type="button" class="link" style="font-size:12px" data-act="toggleAllChecks">Select all</button></label>
       <div class="check-list">${svcs.map(v => `<label class="check"><input type="checkbox" name="serviceIds" value="${v.id}" ${on(v.id) ? 'checked' : ''}/><span>${esc(v.name)}</span><small>${inr(v.price)}</small></label>`).join('') || '<p class="hint">Add services first – you can assign them here later.</p>'}</div></div>
+    ${b ? barberArtistHTML(b) : ''}
     <button class="btn block" type="submit">${b ? 'Save' : 'Add barber'}</button>
     ${b ? `<button type="button" class="btn danger block mt8" data-act="deleteBarber" data-id="${b.id}">${ic('trash', 'sm')} Remove barber</button>` : ''}
   </form>`;
+}
+/** Owner: mark a barber/stylist as a wedding artist (bride, groom or mehendi; ladies or gents). */
+function barberArtistHTML(b) {
+  const a = art.me?.artists.find(x => x.barberId === b.id);
+  const on = !!(a && a.active);
+  return `<div class="card" style="background:var(--primary-soft);box-shadow:none">
+    <label class="check" style="background:none;padding:0"><input type="checkbox" name="artistOn" ${on ? 'checked' : ''}/><span><b>Wedding artist</b> – customers can book ${esc(b.name.split(' ')[0])} for a full day</span></label>
+    <div class="grid2 mt12"><div class="field"><label>Works as</label><select name="artistService">${Object.entries(ART_SERVICE).map(([k, l]) => `<option value="${k}" ${a?.service === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label>For</label><select name="artistGender"><option value="ladies" ${a?.gender !== 'gents' ? 'selected' : ''}>Ladies</option><option value="gents" ${a?.gender === 'gents' ? 'selected' : ''}>Gents</option></select></div></div>
+    <div class="field"><label>Price from (₹ a day)</label><input class="input" name="artistPrice" type="number" min="0" max="1000000" value="${a?.priceFrom || ''}" placeholder="e.g. 15000"/></div>
+    <div class="field" style="margin-bottom:0"><label>About</label><textarea class="input" name="artistAbout" rows="2" maxlength="400">${esc(a?.about || '')}</textarea></div>
+  </div>`;
 }
 function serviceFormSheet(v) {
   const s = staffSalon();
@@ -1887,8 +2012,9 @@ function render() {
     else if (ui.user.mustChangePassword || page === 'newpw') { if (!ui.user.mustChangePassword) return go('#/o/dashboard'); if (page !== 'newpw') return go('#/o/newpw'); html = viewNewPassword(); }
     else if (page === 'setpin') html = viewSetPin();
     else if (!ui.role || !staffSalon()) {
-      if (ui.isAdmin) return go('#/admin');                     // Ykyoo team without a salon of their own
-      if (!cfg.selfSignup) { if (page !== 'nosalon') return go('#/o/nosalon'); html = viewNoSalon(); }   // salons are added by Ykyoo
+      if (ui.artistId) html = viewArtistHome();                 // independent wedding artist (no salon)
+      else if (ui.isAdmin) return go('#/admin');                     // Ykyoo team without a salon of their own
+      else if (!cfg.selfSignup) { if (page !== 'nosalon') return go('#/o/nosalon'); html = viewNoSalon(); }   // salons are added by Ykyoo
       else { if (page !== 'setup') return go('#/o/setup'); html = viewOwnerSetup(); }
     }
     else {
@@ -1914,6 +2040,8 @@ function render() {
       else if (page === 'bookings') html = viewInviteBookings();
       else if (page === 'profile') html = viewInviteProfile();
       else if (page === 'mine') return go('#/k/bookings');   // old address
+      else if (page === 'wedding') html = viewArtistList(id);
+      else if (page === 'artist') html = viewArtistProfile(id);
       else if (page === 'signin') html = (ui.user && token) ? (go('#/k'), viewInviteLoading()) : viewCustomerSignIn();
       else if (page === 'req') { if (!ui.user || !token) return go('#/k/bookings'); html = viewInviteRequest(id); }
       else if ((page === 'salon' || page === 'book') && my.salons.some(d => d.salon.id === id)) html = page === 'book' ? viewBook(id) : viewSalon(id);
@@ -1933,7 +2061,7 @@ window.addEventListener('hashchange', () => { st.pendingSalonPhoto = undefined; 
 async function reload() { await refreshAll(); render(); }
 async function afterLogin(r) {
   setSession(r); auth.mode = null;
-  await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush(), loadMySalons()]);
+  await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush(), loadMySalons(), loadArtistMe()]);
 }
 
 /* =========================================================
@@ -2161,6 +2289,28 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : 
     openSheet(`<h2>Book at my salon</h2><p class="sub">Ask your salon for their 6-digit Ykyoo code. You can look around and pick a time first; we ask you to sign in only when you send the request.</p>${codeBoxHTML('', 'Your salon\'s code')}`);
     setTimeout(() => document.querySelector('#sheetRoot [name=code]')?.focus(), 50);
   },
+  artistFilter: el => { art.filter = el.dataset.k; render(); },
+  artistDay: el => { art.pick[el.dataset.id] = el.dataset.d; render(); setTimeout(() => document.querySelector('[data-form="artistRequest"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); },
+  artistAnswer: async el => {
+    if (el.dataset.a === 'decline' && !confirm('Decline this request? The customer is told the day is not available.')) return;
+    await api(`/artist/bookings/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' });
+    await loadArtistMe(); render(); toast(el.dataset.a === 'accept' ? 'Accepted. The customer is told.' : 'Declined');
+  },
+  artistActive: async el => { const a = art.me.artists.find(x => x.id === el.dataset.id); await api('/artist/' + a.id, { method: 'PATCH', body: { active: !a.active } }); await loadArtistMe(); render(); },
+  artistBookingSheet: el => {
+    const b = art.mine.find(x => x.id === el.dataset.id); if (!b) return;
+    const canCancel = ['requested', 'accepted'].includes(b.status) && b.date > todayKey();
+    openSheet(`<h2>${esc(b.artistName)}</h2><p class="sub">${ART_SERVICE[b.service] || 'Wedding artist'} · ${dateLabel(b.date)} · full day</p>
+      <div class="summary"><div class="ln"><span>Status</span><b>${ART_STATUS[b.status] || b.status}</b></div><div class="ln"><span>Booking code</span><b>${b.code}</b></div>${b.note ? `<div class="ln"><span>Your note</span><b>${esc(b.note)}</b></div>` : ''}</div>
+      <p class="hint">${b.status === 'requested' ? 'The artist confirms or declines. We tell you either way.' : b.status === 'accepted' ? 'The artist will contact you to plan the day. Pay the artist directly.' : ''}</p>
+      ${canCancel ? `<button class="btn danger block mt16" data-act="artistCancel" data-id="${b.id}">${b.status === 'requested' ? 'Cancel request' : 'Cancel booking'}</button>` : ''}
+      <button class="btn ghost block mt8" data-act="go" data-href="#/k/artist/${b.artistId}">See artist</button>`);
+  },
+  artistCancel: async el => {
+    if (!confirm('Cancel this booking? The artist is told.')) return;
+    await api(`/artist-bookings/${el.dataset.id}/cancel`, { method: 'POST' });
+    closeSheet(); await loadMine(); render(); toast('Cancelled');
+  },
   carSoon: () => openSheet(`<h2>Car rent is coming soon</h2><p class="sub">Ykyoo starts with salon bookings in Kondotty. Car rent will be added to the app later.</p><button class="btn block" data-act="closeSheet">OK</button>`),
   removeSalon: async (el, e) => {
     e?.stopPropagation();
@@ -2364,6 +2514,26 @@ const F = {
     auth.step = 'phone'; auth.devCode = null;
     if (after) await after(); else { closeSheet(); render(); }
   },
+  artistRequest: async (f, fd) => {
+    const id = f.dataset.id, date = art.pick[id]; if (!date) return toast('Please pick a day');
+    art.note = String(fd.get('note') || '');
+    const send = async () => {
+      const { booking } = await api('/artist-bookings', { method: 'POST', body: { artistId: id, date, note: art.note, name: ui.user?.name } });
+      art.mine.unshift(booking); art.note = ''; delete art.pick[id]; delete art.detail[id];
+      closeSheet(); go('#/k/bookings'); toast('Request sent. The artist confirms or declines.');
+    };
+    if (ui.user && token) return send();
+    startEmailAuth({ cta: 'Verify & send request', after: send });
+    openSheet(`<h2>Sign in to send your request</h2><p class="sub">We email you a 6-digit code. You only do this once on this phone.</p><div id="eauthBox">${eauthHTML()}</div>`);
+  },
+  artistProfile: async (f, fd) => {
+    await api('/artist/' + f.dataset.id, { method: 'PATCH', body: { service: fd.get('service'), gender: fd.get('gender'), priceFrom: fd.get('priceFrom'), about: fd.get('about') } });
+    await loadArtistMe(); render(); toast('Saved');
+  },
+  adminAddArtist: async (f, fd) => {
+    const r = await api('/admin/artists', { method: 'POST', body: { name: fd.get('name'), phone: cleanPhone(fd.get('phone')), password: fd.get('password'), service: fd.get('service'), gender: fd.get('gender'), city: fd.get('city'), area: fd.get('area'), priceFrom: fd.get('priceFrom'), about: fd.get('about') } });
+    f.reset(); art.list = null; toast(`${r.artist.name} added. They sign in under "I own or work at a salon".`);
+  },
   salonCode: async (f, fd) => {
     const code = String(fd.get('code') || '').replace(/[\s-]/g, '');
     if (!/^\d{6}$/.test(code)) return toast('The salon code has 6 digits, e.g. 482913');
@@ -2464,6 +2634,9 @@ const F = {
     const r = await api(id ? `/owner/barbers/${id}` : '/owner/barbers', { method: id ? 'PUT' : 'POST', body });
     if (st.pendingPhoto !== undefined) await api(`/staff/barbers/${r.barber.id}/photo`, { method: 'PUT', body: { image: st.pendingPhoto } });
     st.pendingPhoto = undefined;
+    const wasArtist = !!art.me?.artists.find(x => x.barberId === r.barber.id && x.active);
+    if (id && (fd.get('artistOn') || wasArtist)) await api(`/owner/barbers/${r.barber.id}/artist`, { method: 'PUT', body: { on: !!fd.get('artistOn'), service: fd.get('artistService'), gender: fd.get('artistGender'), priceFrom: fd.get('artistPrice'), about: fd.get('artistAbout') } });
+    art.list = null;
     closeSheet(); await reload(); toast(id ? 'Barber updated' : `${String(body.name).trim()} added`);
   },
   service: async (f, fd) => {
@@ -2564,7 +2737,7 @@ async function boot() {
     if (token) {
       try { setSession(await api('/me')); } catch (e) { if (e.status !== 401) throw e; }
     } else clearUser();
-    await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush(), loadMySalons().catch(() => {})]);
+    await Promise.all([loadMine(), loadStaff(), loadNotifications(false), syncPush(), loadMySalons().catch(() => {}), loadArtistMe()]);
     render();
   } catch (e) {
     $('#app').innerHTML = `<div class="screen"><div class="empty"><div class="e">📡</div><h3>Can't reach Ykyoo</h3><p>${esc(e.message)}</p><button class="btn mt16" onclick="boot()">Try again</button></div></div>`;
