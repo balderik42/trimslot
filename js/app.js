@@ -908,7 +908,7 @@ function artistRequestsCard() {
     ${open.length ? open.map(b => `<div class="list-item"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div>
       <div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.customerName)}</h4><p class="ellipsis">${who(b)}${dateLabel(b.date)}${b.customerPhone ? ` · <a href="tel:+91${esc(b.customerPhone)}">+91 ${esc(b.customerPhone)}</a>` : ''}</p>${b.note ? `<p class="small">${esc(b.note)}</p>` : ''}
       <div class="row mt8" style="gap:8px"><button class="btn sm" data-act="artistAnswer" data-id="${b.id}" data-a="accept">Accept</button><button class="btn sm ghost" data-act="artistAnswer" data-id="${b.id}" data-a="decline">Decline</button></div></div></div>`).join('') : '<p class="muted small">No new requests.</p>'}
-    ${up.length ? `<h4 class="mt16" style="font-size:14px">Confirmed</h4>${up.map(b => `<div class="list-item"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div><div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.customerName)}</h4><p class="ellipsis">${who(b)}${b.customerPhone ? `<a href="tel:+91${esc(b.customerPhone)}">+91 ${esc(b.customerPhone)}</a>` : ''}</p></div></div>`).join('')}` : ''}
+    ${up.length ? `<h4 class="mt16" style="font-size:14px">Confirmed</h4>${up.map(b => `<div class="list-item"><div class="bk-date"><small>${MONTHS[parseKey(b.date).getMonth()]}</small><b>${parseKey(b.date).getDate()}</b></div><div class="grow" style="min-width:0"><h4 class="ellipsis">${esc(b.customerName)}</h4><p class="ellipsis">${who(b)}${b.customerPhone ? `<a href="tel:+91${esc(b.customerPhone)}">+91 ${esc(b.customerPhone)}</a>` : ''}</p></div><button class="btn sm danger" data-act="artistDayCancel" data-id="${b.id}">Cancel</button></div>`).join('')}` : ''}
   </div>`;
 }
 /** Home of an independent artist (no salon): requests, confirmed days, profile. */
@@ -1773,7 +1773,7 @@ function adminDeleteSheet(d) {
   const s = d.salon, k = d.counts;
   if (!k.upcoming && k.upcomingWeddings) return `<h2>Can't delete ${esc(s.name)} yet</h2>
     <p class="sub">There ${k.upcomingWeddings > 1 ? `are <b>${k.upcomingWeddings}</b> upcoming wedding bookings or requests` : 'is <b>1</b> upcoming wedding booking or request'} for this salon's artists.</p>
-    <p class="small">The salon can decline requests. Accepted days must be cancelled by the customer in their Bookings, so call them first. Then delete.</p>
+    <p class="small">Ask the salon to decline or cancel them first (customers are told). Then delete.</p>
     ${s.approved ? `<button class="btn block mt16" data-act="adminApprove" data-id="${s.id}" data-v="0">Hide ${esc(s.name)} now</button>` : ''}
     <button class="btn ghost block mt8" data-act="closeSheet">Close</button>`;
   if (k.upcoming) return `<h2>Can't delete ${esc(s.name)} yet</h2>
@@ -2313,13 +2313,22 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : 
     await api(`/artist/bookings/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' });
     await loadArtistMe(); render(); toast(el.dataset.a === 'accept' ? 'Accepted. The customer is told.' : 'Declined');
   },
+  artistDayCancel: el => {
+    const b = art.me.bookings.find(x => x.id === el.dataset.id); if (!b) return;
+    openSheet(`<h2>Cancel this day?</h2><p class="sub">${esc(b.customerName)} · ${dateLabel(b.date)} · full day</p>
+      <p class="small">The customer counts on you for this day. Please call them first${b.customerPhone ? ` on <a href="tel:+91${esc(b.customerPhone)}">+91 ${esc(b.customerPhone)}</a>` : ''}. They're also told in Ykyoo and by email, and the day opens for other bookings.</p>
+      <form data-form="artistDayCancel" data-id="${b.id}" class="mt16"><div class="field"><label>Reason <span class="muted">(optional, the customer sees it)</span></label>
+      <input class="input" name="reason" maxlength="120" placeholder="e.g. I'm ill"/></div>
+      <button class="btn danger block" type="submit">Cancel booking</button></form>
+      <button class="btn ghost block mt8" data-act="closeSheet">Keep it</button>`);
+  },
   artistActive: async el => { const a = art.me.artists.find(x => x.id === el.dataset.id); await api('/artist/' + a.id, { method: 'PATCH', body: { active: !a.active } }); await loadArtistMe(); render(); },
   artistBookingSheet: el => {
     const b = art.mine.find(x => x.id === el.dataset.id); if (!b) return;
     const canCancel = ['requested', 'accepted'].includes(b.status) && b.date > todayKey();
     openSheet(`<h2>${esc(b.artistName)}</h2><p class="sub">${ART_SERVICE[b.service] || 'Wedding artist'} · ${dateLabel(b.date)} · full day</p>
       <div class="summary"><div class="ln"><span>Status</span><b>${ART_STATUS[b.status] || b.status}</b></div><div class="ln"><span>Booking code</span><b>${b.code}</b></div>${b.note ? `<div class="ln"><span>Your note</span><b>${esc(b.note)}</b></div>` : ''}</div>
-      <p class="hint">${b.status === 'requested' ? 'The artist confirms or declines. We tell you either way.' : b.status === 'accepted' ? 'The artist will contact you to plan the day. Pay the artist directly.' : ''}</p>
+      <p class="hint">${b.status === 'requested' ? 'The artist confirms or declines. We tell you either way.' : b.status === 'accepted' ? 'The artist will contact you to plan the day. Pay the artist directly.' : b.status === 'cancelled' && b.cancelledBy === 'artist' ? `Sorry, the artist had to cancel${b.cancelReason ? ` (${esc(b.cancelReason)})` : ''}. Please book another artist or pick another day.` : ''}</p>
       ${canCancel ? `<button class="btn danger block mt16" data-act="artistCancel" data-id="${b.id}">${b.status === 'requested' ? 'Cancel request' : 'Cancel booking'}</button>` : ''}
       <button class="btn ghost block mt8" data-act="go" data-href="#/k/artist/${b.artistId}">See artist</button>`);
   },
@@ -2601,6 +2610,10 @@ const F = {
     await afterLogin(r);
     eauth.step = 'email'; eauth.devCode = null;
     if (after) await after(); else { closeSheet(); render(); toast(`Welcome, ${eauth.name.split(' ')[0]}`); }
+  },
+  artistDayCancel: async (f, fd) => {
+    await api(`/artist/bookings/${f.dataset.id}/cancel`, { method: 'POST', body: { reason: String(fd.get('reason') || '').trim() } });
+    await loadArtistMe(); closeSheet(); render(); toast('Cancelled. The customer is told.');
   },
   rejectReq: async (f, fd) => {
     const id = f.dataset.id;
