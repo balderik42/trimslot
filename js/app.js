@@ -2131,7 +2131,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : 
       closeSheet(); render(); toast('📍 Showing salons nearest to you');
     }, () => { if (!silent) { toast('Couldn’t get location – please pick your city'); openSheet(locationSheet()); } }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 300000 });
   },
-  quickBook: (el, e) => { e.stopPropagation(); go('#/c/book/' + el.dataset.id); },
+  quickBook: (el, e) => { e.stopPropagation(); go(bookHref(el.dataset.id)); },
   share: async el => {
     const s = salonById(el.dataset.id); const url = location.href;
     try { if (navigator.share) await navigator.share({ title: s.name, text: `Book a slot at ${s.name} on Ykyoo`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch (err) { /* cancelled */ }
@@ -2151,7 +2151,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : 
     const b = barberById(el.dataset.id);
     const c = cartOf(b.salonId); for (let i = c.length - 1; i >= 0; i--) if (!b.serviceIds.includes(c[i])) c.splice(i, 1);
     st.book = { salonId: b.salonId, barberId: b.id, date: null, start: null };
-    closeSheet(); go('#/c/book/' + b.salonId);
+    closeSheet(); go(bookHref(b.salonId));
   },
   pickBarber: el => { st.book.barberId = el.dataset.id; st.book.start = null; render(); },
   pickDate: el => { st.book.date = el.dataset.d; st.book.start = null; render(); },
@@ -2195,7 +2195,7 @@ ${n ? `Your ${n} upcoming booking${n > 1 ? 's' : ''} and request${n > 1 ? 's' : 
     st.cart[b.salonId] = b.serviceIds.filter(svcById);
     const br = barberById(b.barberId);
     st.book = { salonId: b.salonId, barberId: br?.active && offersAll(br, st.cart[b.salonId]) ? b.barberId : 'any', date: null, start: null };
-    go('#/c/book/' + b.salonId);
+    go(bookHref(b.salonId));
   },
   rateSheet: el => openSheet(rateSheet(findBooking(el.dataset.id))),
   star: el => {

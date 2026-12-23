@@ -63,4 +63,11 @@ ok(/Glow Salon/.test(out.bride) || /Glow Salon/.test(out.groomList), 'a salon ar
 ok(/cal-day booked/.test(out.artistPage) && /data-form="artistRequest"/.test(out.artistPage) && /cal-day\s+on/.test(out.artistPage), 'artist page: booked days greyed, picked day, request form');
 ok(/>Wedding</.test(out.bookingsWed) && /Shabna/.test(out.bookingsWed) && />Waiting</.test(out.bookingsWed), 'Bookings tab shows wedding requests');
 ok(/data-a="accept"/.test(out.reqCard) && /data-a="decline"/.test(out.reqCard) && /Wedding at 11/.test(out.reqCard), 'artist side sees the request with Accept and Decline');
+// Book with a stylist from a salon page opened by its code: must stay on the invite booking page, not fall back to home.
+const went = vm.runInContext(`
+  location.hash = '#/k/salon/s1'; db.barbers.push({ id: 'b1', salonId: 's1', name: 'Niyas', serviceIds: [] });
+  A.bookWith({ dataset: { id: 'b1' } }); location.hash;
+`, ctx);
+ok(went === '#/k/book/s1', 'Book with a stylist opens the booking page for that salon');
+ok(!/go\('#\/c\/book\//.test(fs.readFileSync(path + '/js/app.js', 'utf8')), 'no booking button jumps to the open-sign-up address');
 process.exit(fail ? 1 : 0);
