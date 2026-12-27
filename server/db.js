@@ -185,6 +185,7 @@ CREATE TABLE IF NOT EXISTS artist_bookings (
 CREATE INDEX IF NOT EXISTS idx_artist_bookings_artist ON artist_bookings(artist_id, date);
 CREATE INDEX IF NOT EXISTS idx_artist_bookings_user ON artist_bookings(user_id);
 `);
+addColumn('artist_bookings', 'cancel_reason', 'TEXT');   // the artist's reason for cancelling an accepted day (the customer sees it)
 
 /** Run fn inside a write transaction. */
 function tx(fn) {
